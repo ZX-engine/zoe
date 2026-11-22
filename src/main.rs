@@ -59,7 +59,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if is_ui_smoke {
         tracing::info!("UI smoke test mode: initializing Slint window and exiting.");
-        let _ = AdminUiController::new(state.clone())?;
+        zoe::ui::run_ui_smoke_test()?;
         tracing::info!("UI smoke test OK");
         let _ = shutdown_tx.send(true);
         let _ = server_handle.await;

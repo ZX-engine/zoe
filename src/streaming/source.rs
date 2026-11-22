@@ -60,7 +60,11 @@ pub enum WeightSourceError {
 pub trait WeightSource: Send + Sync {
     fn source_id(&self) -> SourceFileId;
     fn total_len(&self) -> u64;
-    fn read_exact_at(&self, offset: u64, destination: &mut [u8]) -> std::result::Result<(), WeightSourceError>;
+    fn read_exact_at(
+        &self,
+        offset: u64,
+        destination: &mut [u8],
+    ) -> std::result::Result<(), WeightSourceError>;
     fn read_exact_at_with_options(
         &self,
         offset: u64,
@@ -80,7 +84,10 @@ pub struct TensorStorageLocation {
 }
 
 pub trait ModelSource: Send + Sync {
-    fn source_info(&self, source_id: SourceFileId) -> std::result::Result<WeightSourceInfo, WeightSourceError>;
+    fn source_info(
+        &self,
+        source_id: SourceFileId,
+    ) -> std::result::Result<WeightSourceInfo, WeightSourceError>;
     fn read_tensor_range(
         &self,
         location: &TensorStorageLocation,
@@ -129,7 +136,10 @@ pub struct FileWeightSource {
 }
 
 impl FileWeightSource {
-    pub fn open<P: AsRef<Path>>(source_id: SourceFileId, path: P) -> std::result::Result<Self, WeightSourceError> {
+    pub fn open<P: AsRef<Path>>(
+        source_id: SourceFileId,
+        path: P,
+    ) -> std::result::Result<Self, WeightSourceError> {
         let path_buf = path.as_ref().to_path_buf();
         let meta = std::fs::metadata(&path_buf)?;
         Ok(Self {
@@ -147,8 +157,17 @@ impl WeightSource for FileWeightSource {
     fn total_len(&self) -> u64 {
         self.total
     }
-    fn read_exact_at(&self, offset: u64, destination: &mut [u8]) -> std::result::Result<(), WeightSourceError> {
-        self.read_exact_at_with_options(offset, destination, &ReadOptions::default(), &CancellationToken::new())
+    fn read_exact_at(
+        &self,
+        offset: u64,
+        destination: &mut [u8],
+    ) -> std::result::Result<(), WeightSourceError> {
+        self.read_exact_at_with_options(
+            offset,
+            destination,
+            &ReadOptions::default(),
+            &CancellationToken::new(),
+        )
     }
     fn read_exact_at_with_options(
         &self,
@@ -201,15 +220,26 @@ impl WeightSource for FileWeightSource {
 
 // Keep legacy trait for backward compat
 pub trait LegacyWeightSource: Send + Sync {
-    fn read_weight_bytes(&self, offset: u64, size: usize, buffer: &mut [u8]) -> crate::core::Result<()>;
+    fn read_weight_bytes(
+        &self,
+        offset: u64,
+        size: usize,
+        buffer: &mut [u8],
+    ) -> crate::core::Result<()>;
 }
 
 impl LegacyWeightSource for FileWeightSource {
-    fn read_weight_bytes(&self, offset: u64, size: usize, buffer: &mut [u8]) -> crate::core::Result<()> {
+    fn read_weight_bytes(
+        &self,
+        offset: u64,
+        size: usize,
+        buffer: &mut [u8],
+    ) -> crate::core::Result<()> {
         let mut tmp = vec![0u8; size];
         // reuse new path
         let dest = &mut tmp[..];
-        self.read_exact_at(offset, dest).map_err(|e| crate::core::ZoeError::Io(std::io::Error::other(e.to_string())))?;
+        self.read_exact_at(offset, dest)
+            .map_err(|e| crate::core::ZoeError::Io(std::io::Error::other(e.to_string())))?;
         buffer[..size].copy_from_slice(&tmp);
         Ok(())
     }

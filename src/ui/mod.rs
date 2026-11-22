@@ -11,6 +11,14 @@ pub struct AdminUiController {
     state: AppState,
 }
 
+pub fn run_ui_smoke_test() -> Result<()> {
+    std::env::set_var("SLINT_BACKEND", "software");
+    let _window = AdminWindow::new().map_err(|e| {
+        crate::core::ZoeError::Validation(format!("Failed to initialize Slint UI window: {}", e))
+    })?;
+    Ok(())
+}
+
 impl AdminUiController {
     pub fn new(state: AppState) -> Result<Self> {
         // Enforce software rendering backend for Windows 10 compatibility

@@ -125,7 +125,8 @@ impl MemorySource for SyntheticMemorySource {
 }
 
 pub fn collect_system_memory() -> Result<SystemMemorySnapshot> {
-    let m = windows::query_win32_memory().ok_or_else(|| ZoeError::HardwareDetectionFailed("GlobalMemoryStatusEx failed".into()))?;
+    let m = windows::query_win32_memory()
+        .ok_or_else(|| ZoeError::HardwareDetectionFailed("GlobalMemoryStatusEx failed".into()))?;
     let pi = windows::query_win32_performance_info();
     let (commit_limit, commit_total, page_size, valid) = match pi {
         Some(p) => {
@@ -154,7 +155,8 @@ pub fn collect_system_memory() -> Result<SystemMemorySnapshot> {
 }
 
 pub fn collect_process_memory() -> Result<ProcessMemorySnapshot> {
-    let pm = windows::query_win32_process_memory().ok_or_else(|| ZoeError::HardwareDetectionFailed("GetProcessMemoryInfo failed".into()))?;
+    let pm = windows::query_win32_process_memory()
+        .ok_or_else(|| ZoeError::HardwareDetectionFailed("GetProcessMemoryInfo failed".into()))?;
     let io = windows::query_win32_process_io();
     Ok(ProcessMemorySnapshot {
         working_set: pm.working_set_size as u64,
@@ -181,7 +183,9 @@ pub fn calculate_runtime_budget(
     let physical_headroom = physical_headroom.min(policy.physical_growth_cap_bytes);
 
     let (commit_headroom, commit_available_flag) = if system.commit_telemetry_valid {
-        let ch = system.system_commit_available_bytes.saturating_sub(commit_reserve);
+        let ch = system
+            .system_commit_available_bytes
+            .saturating_sub(commit_reserve);
         (Some(ch.min(policy.commit_growth_cap_bytes)), true)
     } else {
         (None, false)
@@ -193,9 +197,9 @@ pub fn calculate_runtime_budget(
     }
     total_growth = total_growth.min(policy.total_growth_cap_bytes);
 
-    let process_private_headroom = policy.process_private_ceiling_bytes.map(|ceil| {
-        ceil.saturating_sub(process.private_usage)
-    });
+    let process_private_headroom = policy
+        .process_private_ceiling_bytes
+        .map(|ceil| ceil.saturating_sub(process.private_usage));
     if let Some(ph) = process_private_headroom {
         total_growth = total_growth.min(ph);
     }
@@ -243,20 +247,26 @@ impl MemoryPressureTracker {
         let _ = process;
         let safe_ratio = if system.commit_telemetry_valid && system.system_commit_limit_bytes > 0 {
             let phys_ratio = if system.total_physical > 0 {
-                system.available_physical.saturating_sub(policy.safety_reserve_bytes) as f64
+                system
+                    .available_physical
+                    .saturating_sub(policy.safety_reserve_bytes) as f64
                     / system.total_physical as f64
             } else {
                 0.0
             };
             let commit_ratio = if system.system_commit_limit_bytes > 0 {
-                system.system_commit_available_bytes.saturating_sub(policy.commit_reserve_bytes) as f64
+                system
+                    .system_commit_available_bytes
+                    .saturating_sub(policy.commit_reserve_bytes) as f64
                     / system.system_commit_limit_bytes as f64
             } else {
                 0.0
             };
             phys_ratio.min(commit_ratio)
         } else if system.total_physical > 0 {
-            system.available_physical.saturating_sub(policy.safety_reserve_bytes) as f64
+            system
+                .available_physical
+                .saturating_sub(policy.safety_reserve_bytes) as f64
                 / system.total_physical as f64
         } else {
             0.0

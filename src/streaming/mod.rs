@@ -6,4 +6,7 @@ pub mod source;
 pub use buffer::BoundedBufferPool;
 pub use planner::{StreamStep, StreamingPlanner};
 pub use prefetch::{PrefetchController, PrefetchRequest};
-pub use source::{FileWeightSource, WeightSource};
+pub use source::{
+    CancellationToken, FileWeightSource, ModelSource, ReadMode, ReadOptions, SourceFileId,
+    TensorStorageLocation, WeightSource, WeightSourceError, WeightSourceInfo,
+};

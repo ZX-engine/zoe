@@ -135,8 +135,6 @@ pub fn query_win32_process_io() -> Option<Win32ProcessIo> {
     }
 }
 
-
-
 pub fn query_win32_memory() -> Option<Win32MemoryStatus> {
     unsafe {
         let mut status: MEMORYSTATUSEX = std::mem::zeroed();

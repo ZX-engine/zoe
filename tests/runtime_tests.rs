@@ -250,3 +250,114 @@ fn test_hardware_snapshot() {
     let _ = snap.memory.display_available();
     let _ = snap.storage.display_total();
 }
+
+#[test]
+fn test_t03_collect_system_memory() {
+    let s = zoe::memory::collect_system_memory().expect("collect system");
+    assert!(s.total_physical > 0);
+    assert!(s.available_physical <= s.total_physical);
+    // commit telemetry should be valid on this machine
+    assert!(s.commit_telemetry_valid);
+    assert!(s.system_commit_limit_bytes > 0);
+    assert!(s.system_commit_available_bytes <= s.system_commit_limit_bytes);
+}
+
+#[test]
+fn test_t03_collect_process_memory() {
+    let p = zoe::memory::collect_process_memory().expect("collect process");
+    // private usage > 0
+    assert!(p.private_usage > 0);
+}
+
+#[test]
+fn test_t03_runtime_budget_formula() {
+    use zoe::memory::{
+        calculate_runtime_budget, MemoryPolicy, ProcessMemorySnapshot, SystemMemorySnapshot,
+    };
+    let sys = SystemMemorySnapshot {
+        total_physical: 6 * 1024 * 1024 * 1024,
+        available_physical: 2 * 1024 * 1024 * 1024,
+        system_commit_limit_bytes: 8 * 1024 * 1024 * 1024,
+        system_commit_total_bytes: 5 * 1024 * 1024 * 1024,
+        system_commit_available_bytes: 3 * 1024 * 1024 * 1024,
+        page_size_bytes: 4096,
+        commit_telemetry_valid: true,
+        memory_load_percent: 50,
+    };
+    let proc = ProcessMemorySnapshot {
+        working_set: 100 * 1024 * 1024,
+        private_usage: 200 * 1024 * 1024,
+        page_fault_count: 0,
+        read_bytes: 0,
+        write_bytes: 0,
+    };
+    let policy = MemoryPolicy::from_total_physical(sys.total_physical);
+    let b = calculate_runtime_budget(&sys, &proc, &policy).expect("budget");
+    assert!(b.total_growth_budget_bytes > 0);
+    assert!(b.commit_protection_available);
+    // sum of shares <= total (approx, due to truncation)
+    let sum = b.weight_budget_bytes
+        + b.prefetch_budget_bytes
+        + b.kv_budget_bytes
+        + b.scratch_budget_bytes;
+    assert!(sum <= b.total_growth_budget_bytes + 4);
+}
+
+#[test]
+fn test_t03_pressure_hysteresis() {
+    use zoe::memory::{
+        MemoryPolicy, MemoryPressure, MemoryPressureTracker, ProcessMemorySnapshot,
+        SystemMemorySnapshot,
+    };
+    let policy = MemoryPolicy::from_total_physical(6 * 1024 * 1024 * 1024);
+    let mut tracker = MemoryPressureTracker::new(policy.clone());
+    // high pressure sample
+    let sys_low = SystemMemorySnapshot {
+        total_physical: 6 * 1024 * 1024 * 1024,
+        available_physical: (6 * 1024 * 1024 * 1024) / 100, // ~1%
+        system_commit_limit_bytes: 8 * 1024 * 1024 * 1024,
+        system_commit_total_bytes: 7 * 1024 * 1024 * 1024,
+        system_commit_available_bytes: (8 * 1024 * 1024 * 1024) / 100,
+        page_size_bytes: 4096,
+        commit_telemetry_valid: true,
+        memory_load_percent: 99,
+    };
+    let proc = ProcessMemorySnapshot {
+        working_set: 0,
+        private_usage: 0,
+        page_fault_count: 0,
+        read_bytes: 0,
+        write_bytes: 0,
+    };
+    let p = tracker.update(&sys_low, &proc, &policy);
+    assert_eq!(p, MemoryPressure::Critical);
+}
+
+#[test]
+fn test_t04_weight_source_read_and_bounds() {
+    use std::io::Write;
+    let dir = std::env::temp_dir();
+    let path = dir.join("zoe_t04_test.bin");
+    let mut f = std::fs::File::create(&path).unwrap();
+    f.write_all(&[1u8, 2, 3, 4, 5, 6, 7, 8]).unwrap();
+    drop(f);
+    use zoe::streaming::{
+        CancellationToken, FileWeightSource, ReadOptions, SourceFileId, WeightSource,
+    };
+    let src = FileWeightSource::open(SourceFileId(1), &path).unwrap();
+    assert_eq!(src.total_len(), 8);
+    let mut buf = [0u8; 4];
+    src.read_exact_at(2, &mut buf).unwrap();
+    assert_eq!(buf, [3, 4, 5, 6]);
+    // bounds
+    let mut buf2 = [0u8; 4];
+    assert!(src.read_exact_at(6, &mut buf2).is_err());
+    // cancellation
+    let ct = CancellationToken::new();
+    ct.cancel();
+    let mut buf3 = [0u8; 2];
+    assert!(src
+        .read_exact_at_with_options(0, &mut buf3, &ReadOptions::default(), &ct)
+        .is_err());
+    let _ = std::fs::remove_file(&path);
+}
