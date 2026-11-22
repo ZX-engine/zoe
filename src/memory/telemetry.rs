@@ -2,6 +2,8 @@ use crate::core::{Result, ZoeError};
 use crate::hardware::windows;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::sync::watch;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MemoryPressure {
@@ -347,6 +349,151 @@ impl PressureListenerBus {
             for f in g.iter() {
                 f(p);
             }
+        }
+    }
+}
+
+/// A single, coherent observation of the runtime memory state.
+///
+/// Physical availability, commit telemetry, the process counters and the
+/// derived budget are sampled together so consumers never mix values from
+/// different points in time.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RuntimeMemorySnapshot {
+    pub system: SystemMemorySnapshot,
+    pub process: ProcessMemorySnapshot,
+    pub budget: RuntimeMemoryBudget,
+    pub pressure: MemoryPressure,
+    pub sampled_at_epoch_ms: u64,
+}
+
+fn now_epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Owns the sampling loop state and publishes each coherent snapshot to all
+/// consumers through a `tokio::sync::watch` channel.
+///
+/// The service is the single place that decides the current pressure level.
+/// The UI, the API, the memory manager and the native backend all consume the
+/// same snapshot; none of them re-derive pressure independently.
+pub struct MemoryTelemetryService {
+    source: Arc<dyn MemorySource>,
+    policy: MemoryPolicy,
+    tracker: Mutex<MemoryPressureTracker>,
+    sender: watch::Sender<Option<RuntimeMemorySnapshot>>,
+    listeners: PressureListenerBus,
+    last_error: Mutex<Option<String>>,
+}
+
+impl MemoryTelemetryService {
+    pub fn new(source: Arc<dyn MemorySource>, policy: MemoryPolicy) -> Self {
+        let (sender, _receiver) = watch::channel(None);
+        Self {
+            source,
+            tracker: Mutex::new(MemoryPressureTracker::new(policy.clone())),
+            policy,
+            sender,
+            listeners: PressureListenerBus::default(),
+            last_error: Mutex::new(None),
+        }
+    }
+
+    /// Build a service backed by the real Windows telemetry APIs.
+    pub fn windows() -> Self {
+        let total = collect_system_memory()
+            .map(|s| s.total_physical)
+            .unwrap_or(6 * 1024 * 1024 * 1024);
+        Self::new(
+            Arc::new(WindowsMemorySource),
+            MemoryPolicy::from_total_physical(total),
+        )
+    }
+
+    pub fn policy(&self) -> &MemoryPolicy {
+        &self.policy
+    }
+
+    pub fn set_policy(&mut self, policy: MemoryPolicy) {
+        self.policy = policy.clone();
+        if let Ok(mut tracker) = self.tracker.lock() {
+            *tracker = MemoryPressureTracker::new(policy);
+        }
+    }
+
+    /// Sample the operating system and publish a new snapshot.
+    ///
+    /// Returns the snapshot on success. On failure the previous snapshot is
+    /// retained and the error is recorded; consumers can distinguish a stale
+    /// observation from a fabricated one because `sampled_at_epoch_ms` does not
+    /// advance.
+    pub fn sample(&self) -> Result<RuntimeMemorySnapshot> {
+        let system = match self.source.system() {
+            Ok(s) => s,
+            Err(e) => {
+                self.record_error(&e);
+                return Err(e);
+            }
+        };
+        let process = match self.source.process() {
+            Ok(p) => p,
+            Err(e) => {
+                self.record_error(&e);
+                return Err(e);
+            }
+        };
+        let budget = calculate_runtime_budget(&system, &process, &self.policy)?;
+
+        let previous = {
+            let mut tracker = self
+                .tracker
+                .lock()
+                .map_err(|_| ZoeError::Validation("memory pressure tracker poisoned".into()))?;
+            let previous = tracker.state();
+            let current = tracker.update(&system, &process, &self.policy);
+            (previous, current)
+        };
+
+        let snapshot = RuntimeMemorySnapshot {
+            system,
+            process,
+            budget,
+            pressure: previous.1,
+            sampled_at_epoch_ms: now_epoch_ms(),
+        };
+
+        if previous.0 != previous.1 {
+            self.listeners.notify(previous.1);
+        }
+        let _ = self.sender.send_replace(Some(snapshot.clone()));
+        if let Ok(mut err) = self.last_error.lock() {
+            *err = None;
+        }
+        Ok(snapshot)
+    }
+
+    pub fn latest(&self) -> Option<RuntimeMemorySnapshot> {
+        self.sender.borrow().clone()
+    }
+
+    pub fn subscribe(&self) -> watch::Receiver<Option<RuntimeMemorySnapshot>> {
+        self.sender.subscribe()
+    }
+
+    pub fn subscribe_pressure(&self, f: Arc<dyn Fn(MemoryPressure) + Send + Sync>) {
+        self.listeners.subscribe(f);
+    }
+
+    pub fn last_error(&self) -> Option<String> {
+        self.last_error.lock().ok().and_then(|g| g.clone())
+    }
+
+    fn record_error(&self, error: &ZoeError) {
+        if let Ok(mut slot) = self.last_error.lock() {
+            *slot = Some(error.to_string());
         }
     }
 }

@@ -28,7 +28,9 @@ export component AdminWindow inherits Window {
     in-out property <string> memory_pressure: "Normal";
 
     in-out property <string> api_status: "Listening on http://127.0.0.1:8080";
-    in-out property <string> inference_status: "Phase 1: Unavailable (Real execution in Phase 2)";
+    in-out property <string> inference_status: "Phase 2: Native backend";
+    in-out property <string> backend_status: "Unloaded";
+    in-out property <string> loaded_model: "None";
     in-out property <string> active_model: "None selected";
     in-out property <int> model_count: 0;
 
@@ -38,6 +40,8 @@ export component AdminWindow inherits Window {
 
     callback refresh_telemetry();
     callback import_model(string);
+    callback load_model();
+    callback unload_model();
 
     VerticalBox {
         padding: 16px;
@@ -63,7 +67,7 @@ export component AdminWindow inherits Window {
                         font-weight: 700;
                     }
                     Text {
-                        text: "Phase 1: Project Foundation, Core Architecture & Runtime Telemetry";
+                        text: "Phase 2: Runtime Telemetry, Native Backend & Model Execution";
                         color: #9aa0a6;
                         font-size: 11px;
                     }
@@ -191,7 +195,24 @@ export component AdminWindow inherits Window {
                             spacing: 8px;
                             Text { text: "REGISTERED MODELS"; color: #8ab4f8; font-weight: 700; }
                             Text { text: "Active Model: " + root.active_model; color: #ffffff; }
+                            Text { text: "Loaded Model: " + root.loaded_model; color: #ffffff; }
+                            Text { text: "Backend Status: " + root.backend_status; color: #fbbc04; }
                             Text { text: "Models in Registry: " + root.model_count; color: #9aa0a6; }
+                            HorizontalBox {
+                                spacing: 8px;
+                                Button {
+                                    text: "Load Model";
+                                    clicked => {
+                                        root.load_model();
+                                    }
+                                }
+                                Button {
+                                    text: "Unload Model";
+                                    clicked => {
+                                        root.unload_model();
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -243,8 +264,9 @@ export component AdminWindow inherits Window {
                             Text { text: "LOCAL API ENDPOINTS"; color: #8ab4f8; font-weight: 700; }
                             Text { text: "Status: " + root.api_status; color: #81c995; }
                             Text { text: "OpenAI Compatibility: GET /v1/models, POST /v1/chat/completions"; color: #e8eaed; }
-                            Text { text: "Administrative Telemetry: GET /health, GET /api/telemetry, GET /api/status"; color: #e8eaed; }
-                            Text { text: "Note: In Phase 1, completions endpoint reports inference_unavailable (503) per spec."; color: #fbbc04; font-size: 11px; }
+                            Text { text: "Administrative Telemetry: GET /health, GET /api/telemetry, GET /api/status, GET /metrics"; color: #e8eaed; }
+                            Text { text: "Model Control: POST /api/models/{id}/load, POST /api/runtime/unload"; color: #e8eaed; }
+                            Text { text: "Note: chat completions returns 503 model_not_loaded until a model is loaded, and 503 inference_unavailable if the native backend is missing."; color: #fbbc04; font-size: 11px; }
                         }
                     }
 

@@ -5,11 +5,11 @@ use std::io::Cursor;
 use zoe::architecture::{ArchitectureAdapter, Qwen2Adapter, TensorRole};
 use zoe::core::types::ModelId;
 use zoe::core::ZoeError;
-use zoe::formats::gguf::GgufReader;
+use zoe::formats::gguf::{GgufDType, GgufReader};
 use zoe::hardware::HardwareSnapshot;
 use zoe::inference::{BackendStatus, InferenceBackend, UnavailableBackend};
 use zoe::kv_cache::{KvCacheBudgetCalculator, KvCacheConfig};
-use zoe::mapping::{ExecutionMapCompiler, ExecutionMapValidator};
+use zoe::mapping::{ExecutionMapCompiler, ExecutionMapValidator, ModelExecutionMap, TensorRecord};
 use zoe::memory::{MemoryPressureLevel, MemoryPressureMonitor};
 use zoe::streaming::{BoundedBufferPool, StreamStep, StreamingPlanner};
 
@@ -360,4 +360,232 @@ fn test_t04_weight_source_read_and_bounds() {
         .read_exact_at_with_options(0, &mut buf3, &ReadOptions::default(), &ct)
         .is_err());
     let _ = std::fs::remove_file(&path);
+}
+
+fn synthetic_tensor(name: &str, role: TensorRole, layer: Option<usize>) -> TensorRecord {
+    TensorRecord {
+        name: name.into(),
+        role,
+        layer_index: layer,
+        dimensions: vec![8, 8],
+        dtype: GgufDType::F16,
+        offset: 0,
+        size_bytes: 128,
+        storage_shard_index: 0,
+        is_tied_weight: false,
+        tied_to_tensor: None,
+    }
+}
+
+fn minimal_complete_map(base: &ModelExecutionMap) -> ModelExecutionMap {
+    let mut map = base.clone();
+    map.tensors = vec![
+        synthetic_tensor("token_embd.weight", TensorRole::TokenEmbedding, None),
+        synthetic_tensor("output_norm.weight", TensorRole::FinalNorm, None),
+        synthetic_tensor("blk.0.attn_q.weight", TensorRole::AttentionQ, Some(0)),
+        synthetic_tensor(
+            "blk.0.attn_output.weight",
+            TensorRole::AttentionOutput,
+            Some(0),
+        ),
+        synthetic_tensor("blk.0.ffn_down.weight", TensorRole::FfnDown, Some(0)),
+    ];
+    map
+}
+
+#[test]
+fn test_t05_multi_shard_model_source() {
+    use std::io::Write;
+    use zoe::streaming::{
+        CancellationToken, ModelSource, MultiShardModelSource, ReadOptions, SourceFileId,
+        TensorStorageLocation,
+    };
+
+    let dir = std::env::temp_dir();
+    let shard_a = dir.join("zoe_t05_shard_a.bin");
+    let shard_b = dir.join("zoe_t05_shard_b.bin");
+    let mut file_a = std::fs::File::create(&shard_a).unwrap();
+    file_a.write_all(&[1u8, 2, 3, 4, 5, 6, 7, 8]).unwrap();
+    drop(file_a);
+    let mut file_b = std::fs::File::create(&shard_b).unwrap();
+    file_b
+        .write_all(&[11u8, 12, 13, 14, 15, 16, 17, 18])
+        .unwrap();
+    drop(file_b);
+
+    let source = MultiShardModelSource::open(&[&shard_a, &shard_b]).unwrap();
+    assert_eq!(source.shard_count(), 2);
+    assert_eq!(source.source_info(SourceFileId(1)).unwrap().total_len, 8);
+
+    let location = TensorStorageLocation {
+        source_id: SourceFileId(1),
+        file_offset: 2,
+        byte_len: 4,
+    };
+    let mut buffer = [0u8; 3];
+    source.read_tensor_range(&location, 1, &mut buffer).unwrap();
+    assert_eq!(buffer, [14, 15, 16]);
+
+    // Reading past the declared tensor length must fail even though the shard
+    // file itself has bytes there.
+    let mut too_far = [0u8; 2];
+    assert!(source
+        .read_tensor_range(&location, 3, &mut too_far)
+        .is_err());
+
+    // Unknown shard id is rejected.
+    assert!(source.source_info(SourceFileId(9)).is_err());
+
+    // Cancellation is honored by the underlying shard read.
+    let cancellation = CancellationToken::new();
+    cancellation.cancel();
+    let mut cancelled = [0u8; 2];
+    assert!(source
+        .read_tensor_range_with_options(
+            &location,
+            0,
+            &mut cancelled,
+            &ReadOptions::default(),
+            &cancellation
+        )
+        .is_err());
+
+    let _ = std::fs::remove_file(&shard_a);
+    let _ = std::fs::remove_file(&shard_b);
+}
+
+#[test]
+fn test_t06_required_tensor_validation() {
+    let bytes = build_synthetic_gguf_bytes();
+    let cursor = Cursor::new(bytes);
+    let mut reader = GgufReader::new(cursor);
+    let summary = reader.inspect_summary().unwrap();
+    let map = ExecutionMapCompiler::compile(
+        ModelId::from("qwen2-test"),
+        "fake_path.gguf",
+        &summary,
+        &Qwen2Adapter,
+        10 * 1024 * 1024,
+    )
+    .unwrap();
+
+    // The fixture has an embedding and one attention projection only; it is
+    // not a runnable transformer.
+    let error = ExecutionMapValidator::validate_required_tensors(&map)
+        .expect_err("incomplete fixture must be rejected");
+    assert!(error.to_string().contains("final normalization"));
+
+    let complete = minimal_complete_map(&map);
+    ExecutionMapValidator::validate_required_tensors(&complete)
+        .expect("complete inventory must validate");
+
+    let mut missing_ffn = complete.clone();
+    missing_ffn
+        .tensors
+        .retain(|tensor| tensor.role != TensorRole::FfnDown);
+    let error = ExecutionMapValidator::validate_required_tensors(&missing_ffn)
+        .expect_err("missing feed-forward tensor must be rejected");
+    assert!(error.to_string().contains("feed-forward"));
+
+    let mut gap = complete;
+    gap.tensors.push(synthetic_tensor(
+        "blk.2.attn_q.weight",
+        TensorRole::AttentionQ,
+        Some(2),
+    ));
+    let error = ExecutionMapValidator::validate_required_tensors(&gap)
+        .expect_err("non-contiguous layers must be rejected");
+    assert!(error.to_string().contains("not contiguous"));
+}
+
+#[test]
+fn test_t07_residency_eviction_respects_budget() {
+    use std::collections::HashMap;
+    use zoe::memory::ResidencyTracker;
+
+    let mut tracker = ResidencyTracker::new();
+    tracker.mark_resident(0, 100);
+    tracker.mark_resident(1, 200);
+    tracker.mark_resident(2, 300);
+    assert_eq!(tracker.allocated_bytes().as_bytes(), 600);
+    assert_eq!(tracker.peak_bytes().as_bytes(), 600);
+    assert_eq!(tracker.resident_count(), 3);
+
+    let sizes: HashMap<usize, u64> = [(0, 100), (1, 200), (2, 300)].into_iter().collect();
+    let evicted = tracker.evict_until_within_budget(350, &sizes);
+    assert_eq!(evicted, vec![0, 1]);
+    assert_eq!(tracker.allocated_bytes().as_bytes(), 300);
+    assert_eq!(tracker.peak_bytes().as_bytes(), 600);
+    assert_eq!(tracker.resident_order(), &[2]);
+
+    // Re-admitting an evicted group appends it to the back of the order.
+    tracker.mark_resident(0, 100);
+    assert_eq!(tracker.resident_order(), &[2, 0]);
+
+    tracker.clear();
+    assert_eq!(tracker.allocated_bytes().as_bytes(), 0);
+    assert_eq!(tracker.resident_count(), 0);
+}
+
+#[test]
+fn test_t03_memory_telemetry_service_publishes_and_notifies() {
+    use std::sync::{Arc, Mutex};
+    use zoe::memory::{
+        MemoryPolicy, MemoryPressure, MemoryTelemetryService, ProcessMemorySnapshot,
+        SyntheticMemorySource, SystemMemorySnapshot,
+    };
+
+    let critical_system = SystemMemorySnapshot {
+        total_physical: 6 * 1024 * 1024 * 1024,
+        available_physical: 64 * 1024 * 1024,
+        system_commit_limit_bytes: 8 * 1024 * 1024 * 1024,
+        system_commit_total_bytes: 7_900 * 1024 * 1024,
+        system_commit_available_bytes: 100 * 1024 * 1024,
+        page_size_bytes: 4096,
+        commit_telemetry_valid: true,
+        memory_load_percent: 99,
+    };
+    let process = ProcessMemorySnapshot {
+        working_set: 100 * 1024 * 1024,
+        private_usage: 120 * 1024 * 1024,
+        page_fault_count: 0,
+        read_bytes: 0,
+        write_bytes: 0,
+    };
+
+    let source = Arc::new(SyntheticMemorySource {
+        system: critical_system,
+        process,
+    });
+    let policy = MemoryPolicy::from_total_physical(6 * 1024 * 1024 * 1024);
+    let service = MemoryTelemetryService::new(source, policy);
+
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let sink = events.clone();
+    service.subscribe_pressure(Arc::new(move |pressure| {
+        sink.lock().unwrap().push(pressure);
+    }));
+
+    let snapshot = service.sample().expect("sample");
+    assert_eq!(snapshot.pressure, MemoryPressure::Critical);
+    assert_eq!(
+        service.latest().expect("latest snapshot").pressure,
+        MemoryPressure::Critical
+    );
+    assert_eq!(
+        events.lock().unwrap().as_slice(),
+        &[MemoryPressure::Critical]
+    );
+
+    // A second sample at the same level must not emit a duplicate edge.
+    service.sample().expect("second sample");
+    assert_eq!(events.lock().unwrap().len(), 1);
+
+    // The published budget is the same one consumers would schedule against.
+    let latest = service.latest().unwrap();
+    assert_eq!(
+        latest.budget.weight_budget_bytes,
+        snapshot.budget.weight_budget_bytes
+    );
+    assert!(latest.sampled_at_epoch_ms >= snapshot.sampled_at_epoch_ms);
 }

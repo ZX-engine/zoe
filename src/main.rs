@@ -19,7 +19,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with(tracing_subscriber::fmt::layer())
         .init();
 
-    tracing::info!("Starting ZOE — Phase 1: Project Foundation & Runtime Infrastructure");
+    tracing::info!("Starting ZOE — Phase 2: Runtime Infrastructure & Native Backend");
 
     // 2. Enforce software rendering backend for Slint on Windows
     std::env::set_var("SLINT_BACKEND", "software");

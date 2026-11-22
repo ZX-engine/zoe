@@ -218,6 +218,119 @@ impl WeightSource for FileWeightSource {
     }
 }
 
+/// A `ModelSource` over one or more physical shard files.
+///
+/// GGUF split files place whole tensors in individual shards, so a tensor read
+/// never crosses a shard boundary. The source resolves `source_id` to a shard
+/// and applies the tensor-relative offset on top of the tensor's file offset.
+pub struct MultiShardModelSource {
+    shards: Vec<Arc<dyn WeightSource>>,
+}
+
+impl MultiShardModelSource {
+    pub fn open<P: AsRef<Path>>(paths: &[P]) -> std::result::Result<Self, WeightSourceError> {
+        if paths.is_empty() {
+            return Err(WeightSourceError::Other(
+                "model source requires at least one shard".into(),
+            ));
+        }
+        let mut shards: Vec<Arc<dyn WeightSource>> = Vec::with_capacity(paths.len());
+        for (index, path) in paths.iter().enumerate() {
+            let source = FileWeightSource::open(SourceFileId(index as u64), path)?;
+            shards.push(Arc::new(source));
+        }
+        Ok(Self { shards })
+    }
+
+    pub fn from_sources(
+        sources: Vec<Arc<dyn WeightSource>>,
+    ) -> std::result::Result<Self, WeightSourceError> {
+        if sources.is_empty() {
+            return Err(WeightSourceError::Other(
+                "model source requires at least one shard".into(),
+            ));
+        }
+        for (index, source) in sources.iter().enumerate() {
+            if source.source_id() != SourceFileId(index as u64) {
+                return Err(WeightSourceError::Other(format!(
+                    "shard {index} reports source id {:?}; expected {:?}",
+                    source.source_id(),
+                    SourceFileId(index as u64)
+                )));
+            }
+        }
+        Ok(Self { shards: sources })
+    }
+
+    pub fn shard_count(&self) -> usize {
+        self.shards.len()
+    }
+
+    fn shard(
+        &self,
+        source_id: SourceFileId,
+    ) -> std::result::Result<&Arc<dyn WeightSource>, WeightSourceError> {
+        self.shards
+            .get(source_id.0 as usize)
+            .ok_or_else(|| WeightSourceError::NotFound(format!("shard {}", source_id.0)))
+    }
+}
+
+impl ModelSource for MultiShardModelSource {
+    fn source_info(
+        &self,
+        source_id: SourceFileId,
+    ) -> std::result::Result<WeightSourceInfo, WeightSourceError> {
+        Ok(self.shard(source_id)?.source_info())
+    }
+
+    fn read_tensor_range(
+        &self,
+        location: &TensorStorageLocation,
+        offset_within_tensor: u64,
+        destination: &mut [u8],
+    ) -> std::result::Result<(), WeightSourceError> {
+        self.read_tensor_range_with_options(
+            location,
+            offset_within_tensor,
+            destination,
+            &ReadOptions::default(),
+            &CancellationToken::new(),
+        )
+    }
+
+    fn read_tensor_range_with_options(
+        &self,
+        location: &TensorStorageLocation,
+        offset_within_tensor: u64,
+        destination: &mut [u8],
+        options: &ReadOptions,
+        cancellation: &CancellationToken,
+    ) -> std::result::Result<(), WeightSourceError> {
+        let len = destination.len() as u64;
+        let end = offset_within_tensor
+            .checked_add(len)
+            .ok_or_else(|| WeightSourceError::Other("tensor read range overflows u64".into()))?;
+        if end > location.byte_len {
+            return Err(WeightSourceError::OutOfBounds {
+                offset: offset_within_tensor,
+                len,
+                total: location.byte_len,
+            });
+        }
+        let file_offset = location
+            .file_offset
+            .checked_add(offset_within_tensor)
+            .ok_or_else(|| WeightSourceError::Other("file offset overflows u64".into()))?;
+        self.shard(location.source_id)?.read_exact_at_with_options(
+            file_offset,
+            destination,
+            options,
+            cancellation,
+        )
+    }
+}
+
 // Keep legacy trait for backward compat
 pub trait LegacyWeightSource: Send + Sync {
     fn read_weight_bytes(

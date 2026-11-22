@@ -5,5 +5,8 @@
 *.gguf
 /bench/
 /soak-output/
+/data/
+/models/
+/third_party/
 .DS_Store
 Thumbs.db

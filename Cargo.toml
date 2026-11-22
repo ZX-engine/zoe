@@ -44,6 +44,7 @@ hex = "0.4"
 
 [build-dependencies]
 slint-build = "1.19.0"
+cc = "1.11"
 
 [dev-dependencies]
 http-body-util = "0.1"

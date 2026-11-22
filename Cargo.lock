@@ -5932,6 +5932,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "byteorder",
+ "cc",
  "chrono",
  "hex",
  "http-body-util",

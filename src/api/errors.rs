@@ -56,6 +56,24 @@ impl OpenAiErrorResponse {
             Json(Self::new(detail, "invalid_request_error", "bad_request")),
         )
     }
+
+    pub fn model_not_loaded<M: Into<String>>(detail: M) -> (StatusCode, Json<Self>) {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(Self::new(detail, "server_error", "model_not_loaded")),
+        )
+    }
+
+    pub fn unsupported_parameter<M: Into<String>>(detail: M) -> (StatusCode, Json<Self>) {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(Self::new(
+                detail,
+                "invalid_request_error",
+                "unsupported_parameter",
+            )),
+        )
+    }
 }
 
 impl IntoResponse for OpenAiErrorResponse {

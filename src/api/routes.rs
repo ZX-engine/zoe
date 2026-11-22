@@ -1,6 +1,6 @@
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::response::IntoResponse;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
@@ -9,7 +9,14 @@ use super::errors::OpenAiErrorResponse;
 use super::models::{ModelListResponse, ModelObject};
 use crate::app::AppState;
 use crate::core::types::ModelId;
-use crate::model::ModelImporter;
+use crate::core::ZoeError;
+use crate::inference::{BackendStatus, ChatMessage, GenerationParams, GenerationResult};
+use crate::mapping::ExecutionMapPersistence;
+use crate::model::{ModelImportPolicy, ModelImporter};
+
+const PHASE: u32 = 2;
+const DEFAULT_MAX_TOKENS: usize = 128;
+const MAX_ALLOWED_TOKENS: usize = 4096;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct HealthResponse {
@@ -29,7 +36,59 @@ pub struct ImportModelResponse {
     pub success: bool,
     pub model_id: String,
     pub parameter_count: u64,
+    pub stage_policy: String,
     pub execution_map_path: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ChatCompletionRequest {
+    #[serde(default)]
+    pub model: Option<String>,
+    pub messages: Vec<ChatMessage>,
+    #[serde(default)]
+    pub max_tokens: Option<usize>,
+    #[serde(default)]
+    pub temperature: Option<f32>,
+    #[serde(default)]
+    pub top_p: Option<f32>,
+    #[serde(default)]
+    pub top_k: Option<i32>,
+    #[serde(default)]
+    pub seed: Option<u32>,
+    #[serde(default)]
+    pub stream: Option<bool>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ChatCompletionResponse {
+    pub id: String,
+    pub object: String,
+    pub created: u64,
+    pub model: String,
+    pub choices: Vec<ChatChoice>,
+    pub usage: ChatUsage,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ChatChoice {
+    pub index: u32,
+    pub message: ChatMessage,
+    pub finish_reason: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ChatUsage {
+    pub prompt_tokens: usize,
+    pub completion_tokens: usize,
+    pub total_tokens: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LoadModelResponse {
+    pub success: bool,
+    pub model_id: String,
+    pub parameter_count: u64,
+    pub backend_status: BackendStatus,
 }
 
 pub fn create_router(state: AppState) -> Router {
@@ -38,35 +97,35 @@ pub fn create_router(state: AppState) -> Router {
         .route("/v1/health", get(health_handler))
         .route("/v1/models", get(list_models_handler))
         .route("/v1/models/{model_id}", get(get_model_handler))
-        .route(
-            "/v1/chat/completions",
-            post(chat_completions_unavailable_handler),
-        )
+        .route("/v1/chat/completions", post(chat_completions_handler))
         .route("/api/status", get(status_handler))
         .route("/api/telemetry", get(telemetry_handler))
+        .route("/metrics", get(metrics_handler))
         .route("/api/models/import", post(import_model_handler))
+        .route("/api/models/{model_id}/load", post(load_model_handler))
+        .route("/api/runtime/unload", post(unload_model_handler))
         .with_state(state)
 }
 
 async fn health_handler(State(state): State<AppState>) -> Json<HealthResponse> {
-    let backend_status = state.backend.current_status().await;
+    let backend_status = state.backend.current_status();
     Json(HealthResponse {
         status: "ok".into(),
         runtime: "ZOE".into(),
-        phase: 1,
+        phase: PHASE,
         inference_backend: format!("{:?}", backend_status),
     })
 }
 
 async fn list_models_handler(State(state): State<AppState>) -> Json<ModelListResponse> {
     let registry = state.registry.read().await;
-    let models = registry.list();
-    let objects: Vec<ModelObject> = models
+    let objects: Vec<ModelObject> = registry
+        .list()
         .into_iter()
-        .map(|m| ModelObject {
-            id: m.id.0,
+        .map(|model| ModelObject {
+            id: model.id.0,
             object: "model".into(),
-            created: m.created_at_epoch_ms / 1000,
+            created: model.created_at_epoch_ms / 1000,
             owned_by: "zoe".into(),
         })
         .collect();
@@ -80,11 +139,11 @@ async fn get_model_handler(
 ) -> Result<Json<ModelObject>, (StatusCode, Json<OpenAiErrorResponse>)> {
     let registry = state.registry.read().await;
     let id = ModelId::from(model_id.clone());
-    if let Some(m) = registry.get(&id) {
+    if let Some(model) = registry.get(&id) {
         Ok(Json(ModelObject {
-            id: m.id.0.clone(),
+            id: model.id.0.clone(),
             object: "model".into(),
-            created: m.created_at_epoch_ms / 1000,
+            created: model.created_at_epoch_ms / 1000,
             owned_by: "zoe".into(),
         }))
     } else {
@@ -95,36 +154,246 @@ async fn get_model_handler(
     }
 }
 
-/// Phase 1 contract: strictly return error that inference backend is unavailable.
-/// Never fake responses or dummy tokens.
-async fn chat_completions_unavailable_handler() -> impl IntoResponse {
-    OpenAiErrorResponse::inference_unavailable(
-        "Inference execution is unavailable in Phase 1 runtime foundation. Real inference and weight streaming will be activated in Phase 2.",
-    )
+fn backend_error(status: BackendStatus) -> (StatusCode, Json<OpenAiErrorResponse>) {
+    match status {
+        BackendStatus::Unloaded => OpenAiErrorResponse::model_not_loaded(
+            "No model is loaded. POST /api/models/{id}/load first.",
+        ),
+        BackendStatus::Unavailable(reason) => OpenAiErrorResponse::inference_unavailable(reason),
+        BackendStatus::Error(message) => OpenAiErrorResponse::inference_unavailable(message),
+        BackendStatus::Ready | BackendStatus::Busy => OpenAiErrorResponse::inference_unavailable(
+            "Backend reported ready but rejected the request.",
+        ),
+    }
+}
+
+fn validate_chat_request(
+    request: &ChatCompletionRequest,
+) -> Result<GenerationParams, (StatusCode, Json<OpenAiErrorResponse>)> {
+    if request.messages.is_empty() {
+        return Err(OpenAiErrorResponse::bad_request(
+            "messages must contain at least one entry",
+        ));
+    }
+    for (index, message) in request.messages.iter().enumerate() {
+        if message.role != "system" && message.role != "user" && message.role != "assistant" {
+            return Err(OpenAiErrorResponse::bad_request(format!(
+                "messages[{index}].role '{}' is not one of system, user, assistant",
+                message.role
+            )));
+        }
+        if message.content.trim().is_empty() {
+            return Err(OpenAiErrorResponse::bad_request(format!(
+                "messages[{index}].content must not be empty"
+            )));
+        }
+    }
+    if request.stream == Some(true) {
+        return Err(OpenAiErrorResponse::unsupported_parameter(
+            "stream=true is not implemented. Token-level SSE streaming is not available in this build.",
+        ));
+    }
+
+    let max_tokens = request.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS);
+    if max_tokens == 0 || max_tokens > MAX_ALLOWED_TOKENS {
+        return Err(OpenAiErrorResponse::bad_request(format!(
+            "max_tokens must be between 1 and {MAX_ALLOWED_TOKENS}, got {max_tokens}"
+        )));
+    }
+
+    let temperature = request.temperature.unwrap_or(0.7);
+    if !temperature.is_finite() || !(0.0..=2.0).contains(&temperature) {
+        return Err(OpenAiErrorResponse::bad_request(
+            "temperature must be a finite value between 0.0 and 2.0",
+        ));
+    }
+
+    let top_p = request.top_p.unwrap_or(0.95);
+    if !top_p.is_finite() || !(0.0..=1.0).contains(&top_p) {
+        return Err(OpenAiErrorResponse::bad_request(
+            "top_p must be a finite value between 0.0 and 1.0",
+        ));
+    }
+
+    let top_k = request.top_k.unwrap_or(40);
+    if top_k < 0 {
+        return Err(OpenAiErrorResponse::bad_request(
+            "top_k must be zero (disabled) or positive",
+        ));
+    }
+
+    Ok(GenerationParams {
+        max_tokens,
+        temperature,
+        top_p,
+        top_k,
+        seed: request.seed.unwrap_or(0x5EED_1234),
+    })
+}
+
+async fn chat_completions_handler(
+    State(state): State<AppState>,
+    Json(request): Json<ChatCompletionRequest>,
+) -> Response {
+    let params = match validate_chat_request(&request) {
+        Ok(params) => params,
+        Err(error) => {
+            state
+                .metrics
+                .rejected_requests_total
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return error.into_response();
+        }
+    };
+
+    let status = state.backend.current_status();
+    if !matches!(status, BackendStatus::Ready | BackendStatus::Busy) {
+        state
+            .metrics
+            .rejected_requests_total
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        return backend_error(status).into_response();
+    }
+
+    let model_name = match request.model.clone() {
+        Some(name) => name,
+        None => {
+            let registry = state.registry.read().await;
+            registry
+                .active_model()
+                .map(|model| model.name.clone())
+                .unwrap_or_else(|| "zoe".into())
+        }
+    };
+
+    let backend = state.backend.clone();
+    let messages = request.messages.clone();
+    let metrics = state.metrics.clone();
+    metrics
+        .inference_requests_total
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
+    let join = tokio::task::spawn_blocking(move || -> crate::core::Result<GenerationResult> {
+        let prompt = backend.format_chat(&messages)?;
+        backend.generate(&prompt, &params)
+    })
+    .await;
+
+    let result = match join {
+        Ok(Ok(result)) => result,
+        Ok(Err(error)) => {
+            metrics
+                .inference_errors_total
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return match error {
+                ZoeError::InferenceUnavailable(message) => {
+                    OpenAiErrorResponse::inference_unavailable(message).into_response()
+                }
+                other => {
+                    OpenAiErrorResponse::inference_unavailable(other.to_string()).into_response()
+                }
+            };
+        }
+        Err(join_error) => {
+            metrics
+                .inference_errors_total
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return OpenAiErrorResponse::inference_unavailable(format!(
+                "inference task failed: {join_error}"
+            ))
+            .into_response();
+        }
+    };
+
+    metrics.prompt_tokens_total.fetch_add(
+        result.prompt_tokens as u64,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    metrics.generated_tokens_total.fetch_add(
+        result.generated_tokens as u64,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+
+    let created = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+
+    Json(ChatCompletionResponse {
+        id: format!("chatcmpl-{created}-{}", result.generated_tokens),
+        object: "chat.completion".into(),
+        created,
+        model: model_name,
+        choices: vec![ChatChoice {
+            index: 0,
+            message: ChatMessage {
+                role: "assistant".into(),
+                content: result.text,
+            },
+            finish_reason: result.finish_reason,
+        }],
+        usage: ChatUsage {
+            prompt_tokens: result.prompt_tokens,
+            completion_tokens: result.generated_tokens,
+            total_tokens: result.prompt_tokens.saturating_add(result.generated_tokens),
+        },
+    })
+    .into_response()
 }
 
 async fn status_handler(State(state): State<AppState>) -> impl IntoResponse {
     let hw = state.hardware.read().await;
     let budget = state.memory_budget.read().await;
     let registry = state.registry.read().await;
-    let backend_status = state.backend.current_status().await;
+    let backend_status = state.backend.current_status();
+    let backend_name = state.backend.backend_name();
+    let memory = state.latest_memory();
+    let metrics = state.metrics.snapshot();
 
     Json(serde_json::json!({
         "runtime": "ZOE",
-        "phase": 1,
+        "phase": PHASE,
         "server_address": state.server_address,
         "backend_status": backend_status,
+        "backend_name": backend_name,
+        "model_loaded": state.backend.is_model_loaded(),
         "registered_models_count": registry.count(),
         "active_model": registry.active_model().map(|m| &m.name),
         "hardware": *hw,
         "memory_budget": *budget,
+        "memory": memory,
+        "metrics": metrics,
+        "model_policy": {
+            "stage": ModelImportPolicy::test_stage_1b().stage_label,
+            "max_parameters": ModelImportPolicy::test_stage_1b().max_parameters,
+        },
     }))
 }
 
 async fn telemetry_handler(State(state): State<AppState>) -> impl IntoResponse {
     state.refresh_telemetry().await;
     let hw = state.hardware.read().await;
-    Json((*hw).clone())
+    let memory = state.latest_memory();
+    Json(serde_json::json!({
+        "hardware": *hw,
+        "memory": memory,
+    }))
+}
+
+async fn metrics_handler(State(state): State<AppState>) -> impl IntoResponse {
+    let metrics = state.metrics.snapshot();
+    let backend_status = state.backend.current_status();
+    let memory = state.latest_memory();
+    let memory_pressure = memory.as_ref().map(|m| m.pressure);
+    let memory_sampled_at = memory.as_ref().map(|m| m.sampled_at_epoch_ms);
+    Json(serde_json::json!({
+        "runtime": "ZOE",
+        "phase": PHASE,
+        "metrics": metrics,
+        "backend_status": backend_status,
+        "memory_pressure": memory_pressure,
+        "memory_sampled_at_epoch_ms": memory_sampled_at,
+    }))
 }
 
 async fn import_model_handler(
@@ -132,34 +401,128 @@ async fn import_model_handler(
     Json(payload): Json<ImportModelRequest>,
 ) -> Result<Json<ImportModelResponse>, (StatusCode, Json<OpenAiErrorResponse>)> {
     let budget_bytes = {
-        let b = state.memory_budget.read().await;
-        b.weight_streaming_budget.as_bytes()
+        let budget = state.memory_budget.read().await;
+        budget.weight_streaming_budget.as_bytes()
     };
+    let path = payload.path;
 
-    match ModelImporter::import_file(&payload.path, budget_bytes) {
+    let imported = tokio::task::spawn_blocking(move || {
+        ModelImporter::import_file_with_policy(
+            &path,
+            budget_bytes,
+            &ModelImportPolicy::test_stage_1b(),
+        )
+    })
+    .await
+    .map_err(|error| {
+        OpenAiErrorResponse::bad_request(format!("model import task failed: {error}"))
+    })?;
+
+    match imported {
         Ok(descriptor) => {
             let model_id = descriptor.id.0.clone();
-            let param_count = descriptor.parameter_count;
+            let parameter_count = descriptor.parameter_count;
             let map_path = descriptor.execution_map_path.clone();
 
             let mut registry = state.registry.write().await;
-            if let Err(e) = registry.register(descriptor) {
+            if let Err(error) = registry.register(descriptor) {
                 return Err(OpenAiErrorResponse::bad_request(format!(
-                    "Failed to register model: {}",
-                    e
+                    "Failed to register model: {error}"
                 )));
             }
 
             Ok(Json(ImportModelResponse {
                 success: true,
                 model_id,
-                parameter_count: param_count,
+                parameter_count,
+                stage_policy: ModelImportPolicy::test_stage_1b().stage_label,
                 execution_map_path: map_path,
             }))
         }
-        Err(e) => Err(OpenAiErrorResponse::bad_request(format!(
-            "Failed to import GGUF model: {}",
-            e
+        Err(error) => Err(OpenAiErrorResponse::bad_request(format!(
+            "Failed to import GGUF model: {error}"
         ))),
     }
+}
+
+async fn load_model_handler(
+    State(state): State<AppState>,
+    Path(model_id): Path<String>,
+) -> Result<Json<LoadModelResponse>, (StatusCode, Json<OpenAiErrorResponse>)> {
+    let id = ModelId::from(model_id.clone());
+    let descriptor = {
+        let registry = state.registry.read().await;
+        registry.get(&id).cloned()
+    };
+    let descriptor = descriptor
+        .ok_or_else(|| OpenAiErrorResponse::not_found(format!("Model '{}' not found", model_id)))?;
+
+    let map_path = descriptor.execution_map_path.clone().ok_or_else(|| {
+        OpenAiErrorResponse::bad_request(format!(
+            "Model '{}' has no persisted execution map; re-import it",
+            model_id
+        ))
+    })?;
+
+    if !state.backend.is_operational() {
+        return Err(backend_error(state.backend.current_status()));
+    }
+
+    let backend = state.backend.clone();
+    let parameter_count = descriptor.parameter_count;
+    let loaded = tokio::task::spawn_blocking(move || -> crate::core::Result<()> {
+        let map = ExecutionMapPersistence::load_from_file(&map_path)?;
+        backend.load_model(&map)
+    })
+    .await
+    .map_err(|error| {
+        OpenAiErrorResponse::inference_unavailable(format!("model load task failed: {error}"))
+    })?;
+
+    match loaded {
+        Ok(()) => {
+            state
+                .metrics
+                .model_loads_total
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let mut registry = state.registry.write().await;
+            if let Err(error) = registry.set_active(id) {
+                tracing::warn!("failed to persist active model: {}", error);
+            }
+            Ok(Json(LoadModelResponse {
+                success: true,
+                model_id,
+                parameter_count,
+                backend_status: state.backend.current_status(),
+            }))
+        }
+        Err(ZoeError::ModelNotFound(path)) => Err(OpenAiErrorResponse::not_found(format!(
+            "Model file not found: {path}"
+        ))),
+        Err(error) => Err(OpenAiErrorResponse::inference_unavailable(
+            error.to_string(),
+        )),
+    }
+}
+
+async fn unload_model_handler(
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<OpenAiErrorResponse>)> {
+    let backend = state.backend.clone();
+    tokio::task::spawn_blocking(move || backend.unload())
+        .await
+        .map_err(|error| {
+            OpenAiErrorResponse::inference_unavailable(format!("unload task failed: {error}"))
+        })?
+        .map_err(|error| OpenAiErrorResponse::inference_unavailable(error.to_string()))?;
+
+    state
+        .metrics
+        .model_unloads_total
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
+    Ok(Json(serde_json::json!({
+        "success": true,
+        "backend_status": state.backend.current_status(),
+    })))
 }

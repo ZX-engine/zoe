@@ -33,6 +33,7 @@ impl ExecutionMapCompiler {
                 dtype: t.dtype,
                 offset: t.offset,
                 size_bytes: t.size_bytes,
+                storage_shard_index: 0,
                 is_tied_weight: false,
                 tied_to_tensor: None,
             };
@@ -242,7 +243,8 @@ impl ExecutionMapCompiler {
         Ok(ModelExecutionMap {
             model_id,
             architecture: summary.architecture.architecture.clone(),
-            total_parameters: summary.total_parameters,
+            context_length: summary.architecture.context_length.unwrap_or(2048),
+            total_parameters: summary.unique_parameters,
             total_weight_bytes: summary.total_tensor_bytes,
             storage_shards: shards,
             tensors: tensor_records,

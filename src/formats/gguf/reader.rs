@@ -1,5 +1,5 @@
 use byteorder::{LittleEndian, ReadBytesExt};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufReader, Read, Seek};
 use std::path::Path;
@@ -24,7 +24,11 @@ pub struct GgufFileSummary {
     pub architecture: ModelArchitectureMetadata,
     pub tensors: Vec<GgufTensorInfo>,
     pub total_tensor_bytes: u64,
+    /// Sum of every tensor's element count. May double count tied tensors.
     pub total_parameters: u64,
+    /// Parameter count with identical (offset, size, dtype) storage counted
+    /// once. This is the count used for the 1B test-stage policy.
+    pub unique_parameters: u64,
     pub data_offset: u64,
 }
 
@@ -117,6 +121,8 @@ impl<R: Read + Seek> GgufReader<R> {
             current_pos
         };
 
+        let unique_parameters = count_unique_parameters(&tensors);
+
         Ok(GgufFileSummary {
             header,
             metadata,
@@ -124,6 +130,7 @@ impl<R: Read + Seek> GgufReader<R> {
             tensors,
             total_tensor_bytes,
             total_parameters,
+            unique_parameters,
             data_offset,
         })
     }
@@ -192,4 +199,19 @@ impl<R: Read + Seek> GgufReader<R> {
             ))),
         }
     }
+}
+
+/// Count parameters without double counting tensors that share the same
+/// physical storage. GGUF files with tied word embeddings may contain two
+/// tensor entries pointing at the same byte range.
+pub fn count_unique_parameters(tensors: &[GgufTensorInfo]) -> u64 {
+    let mut seen: HashSet<(u64, u64, String)> = HashSet::new();
+    let mut total = 0u64;
+    for tensor in tensors {
+        let key = (tensor.offset, tensor.size_bytes, tensor.dtype.to_string());
+        if seen.insert(key) {
+            total = total.saturating_add(tensor.num_elements);
+        }
+    }
+    total
 }

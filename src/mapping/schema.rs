@@ -29,6 +29,8 @@ pub struct TensorRecord {
     pub dtype: GgufDType,
     pub offset: u64,
     pub size_bytes: u64,
+    #[serde(default)]
+    pub storage_shard_index: usize,
     pub is_tied_weight: bool,
     pub tied_to_tensor: Option<String>,
 }
@@ -57,6 +59,8 @@ pub struct ResidencyGroup {
 pub struct ModelExecutionMap {
     pub model_id: ModelId,
     pub architecture: String,
+    #[serde(default)]
+    pub context_length: u64,
     pub total_parameters: u64,
     pub total_weight_bytes: u64,
     pub storage_shards: Vec<StorageShardInfo>,
