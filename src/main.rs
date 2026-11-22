@@ -55,6 +55,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let is_headless = args
         .iter()
         .any(|arg| arg == "--headless" || arg == "--no-ui");
+    let is_ui_smoke = args.iter().any(|arg| arg == "--ui-smoke-test");
+
+    if is_ui_smoke {
+        tracing::info!("UI smoke test mode: initializing Slint window and exiting.");
+        let _ = AdminUiController::new(state.clone())?;
+        tracing::info!("UI smoke test OK");
+        let _ = shutdown_tx.send(true);
+        let _ = server_handle.await;
+        return Ok(());
+    }
 
     if is_headless {
         tracing::info!("ZOE running in HEADLESS mode (UI disabled). Press Ctrl+C to terminate.");

@@ -1,10 +1,15 @@
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
+
 use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+use windows_sys::Win32::System::ProcessStatus::{
+    GetPerformanceInfo, GetProcessMemoryInfo, PERFORMANCE_INFORMATION, PROCESS_MEMORY_COUNTERS_EX,
+};
 use windows_sys::Win32::System::SystemInformation::{
     GetSystemInfo, GlobalMemoryStatusEx, MEMORYSTATUSEX, SYSTEM_INFO,
 };
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessIoCounters, IO_COUNTERS};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Win32MemoryStatus {
@@ -31,6 +36,106 @@ pub struct Win32SystemInfo {
     pub allocation_granularity: u32,
     pub processor_architecture: u16,
 }
+
+#[derive(Debug, Clone, Copy)]
+pub struct Win32PerformanceInfo {
+    pub commit_total_pages: usize,
+    pub commit_limit_pages: usize,
+    pub commit_peak_pages: usize,
+    pub physical_total_pages: usize,
+    pub physical_available_pages: usize,
+    pub system_cache_pages: usize,
+    pub kernel_total_pages: usize,
+    pub kernel_paged_pages: usize,
+    pub kernel_nonpaged_pages: usize,
+    pub page_size: usize,
+    pub handle_count: u32,
+    pub process_count: u32,
+    pub thread_count: u32,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Win32ProcessMemory {
+    pub working_set_size: usize,
+    pub peak_working_set_size: usize,
+    pub private_usage: usize,
+    pub page_fault_count: u32,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Win32ProcessIo {
+    pub read_operation_count: u64,
+    pub write_operation_count: u64,
+    pub other_operation_count: u64,
+    pub read_transfer_count: u64,
+    pub write_transfer_count: u64,
+    pub other_transfer_count: u64,
+}
+
+pub fn query_win32_performance_info() -> Option<Win32PerformanceInfo> {
+    unsafe {
+        let mut pi: PERFORMANCE_INFORMATION = std::mem::zeroed();
+        pi.cb = std::mem::size_of::<PERFORMANCE_INFORMATION>() as u32;
+        if GetPerformanceInfo(&mut pi, pi.cb) != 0 {
+            Some(Win32PerformanceInfo {
+                commit_total_pages: pi.CommitTotal,
+                commit_limit_pages: pi.CommitLimit,
+                commit_peak_pages: pi.CommitPeak,
+                physical_total_pages: pi.PhysicalTotal,
+                physical_available_pages: pi.PhysicalAvailable,
+                system_cache_pages: pi.SystemCache,
+                kernel_total_pages: pi.KernelTotal,
+                kernel_paged_pages: pi.KernelPaged,
+                kernel_nonpaged_pages: pi.KernelNonpaged,
+                page_size: pi.PageSize,
+                handle_count: pi.HandleCount,
+                process_count: pi.ProcessCount,
+                thread_count: pi.ThreadCount,
+            })
+        } else {
+            None
+        }
+    }
+}
+
+pub fn query_win32_process_memory() -> Option<Win32ProcessMemory> {
+    unsafe {
+        let mut pmc: PROCESS_MEMORY_COUNTERS_EX = std::mem::zeroed();
+        pmc.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+        let h = GetCurrentProcess();
+        if GetProcessMemoryInfo(h, &mut pmc as *mut _ as *mut _, pmc.cb) != 0 {
+            Some(Win32ProcessMemory {
+                working_set_size: pmc.WorkingSetSize,
+                peak_working_set_size: pmc.PeakWorkingSetSize,
+                private_usage: pmc.PrivateUsage,
+                page_fault_count: pmc.PageFaultCount,
+            })
+        } else {
+            None
+        }
+    }
+}
+
+pub fn query_win32_process_io() -> Option<Win32ProcessIo> {
+    unsafe {
+        let mut io: IO_COUNTERS = std::mem::zeroed();
+        let h = GetCurrentProcess();
+        if GetProcessIoCounters(h, &mut io) != 0 {
+            Some(Win32ProcessIo {
+                read_operation_count: io.ReadOperationCount,
+                write_operation_count: io.WriteOperationCount,
+                other_operation_count: io.OtherOperationCount,
+                read_transfer_count: io.ReadTransferCount,
+                write_transfer_count: io.WriteTransferCount,
+                other_transfer_count: io.OtherTransferCount,
+            })
+        } else {
+            None
+        }
+    }
+}
+
+
 
 pub fn query_win32_memory() -> Option<Win32MemoryStatus> {
     unsafe {

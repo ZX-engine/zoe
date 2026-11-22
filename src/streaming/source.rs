@@ -1,30 +1,216 @@
-use crate::core::Result;
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadMode {
+    Buffered,
+    SequentialHint,
+    Unbuffered,
+}
+
+#[derive(Debug, Clone)]
+pub struct ReadOptions {
+    pub mode: ReadMode,
+    pub chunk_bytes: usize,
+}
+
+impl Default for ReadOptions {
+    fn default() -> Self {
+        Self {
+            mode: ReadMode::Buffered,
+            chunk_bytes: 4 * 1024 * 1024,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ReadModeCapabilities {
+    pub buffered: bool,
+    pub sequential_hint: bool,
+    pub unbuffered: bool,
+    pub unbuffered_alignment: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SourceFileId(pub u64);
+
+#[derive(Debug, Clone)]
+pub struct WeightSourceInfo {
+    pub source_id: SourceFileId,
+    pub path: PathBuf,
+    pub total_len: u64,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum WeightSourceError {
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("out of bounds read: offset {offset} + len {len} > {total}")]
+    OutOfBounds { offset: u64, len: u64, total: u64 },
+    #[error("source not found: {0}")]
+    NotFound(String),
+    #[error("cancelled")]
+    Cancelled,
+    #[error("{0}")]
+    Other(String),
+}
 
 pub trait WeightSource: Send + Sync {
-    fn read_weight_bytes(&self, offset: u64, size: usize, buffer: &mut [u8]) -> Result<()>;
+    fn source_id(&self) -> SourceFileId;
+    fn total_len(&self) -> u64;
+    fn read_exact_at(&self, offset: u64, destination: &mut [u8]) -> std::result::Result<(), WeightSourceError>;
+    fn read_exact_at_with_options(
+        &self,
+        offset: u64,
+        destination: &mut [u8],
+        options: &ReadOptions,
+        cancellation: &CancellationToken,
+    ) -> std::result::Result<(), WeightSourceError>;
+    fn source_info(&self) -> WeightSourceInfo;
+    fn supported_read_modes(&self) -> ReadModeCapabilities;
+}
+
+#[derive(Debug, Clone)]
+pub struct TensorStorageLocation {
+    pub source_id: SourceFileId,
+    pub file_offset: u64,
+    pub byte_len: u64,
+}
+
+pub trait ModelSource: Send + Sync {
+    fn source_info(&self, source_id: SourceFileId) -> std::result::Result<WeightSourceInfo, WeightSourceError>;
+    fn read_tensor_range(
+        &self,
+        location: &TensorStorageLocation,
+        offset_within_tensor: u64,
+        destination: &mut [u8],
+    ) -> std::result::Result<(), WeightSourceError>;
+    fn read_tensor_range_with_options(
+        &self,
+        location: &TensorStorageLocation,
+        offset_within_tensor: u64,
+        destination: &mut [u8],
+        options: &ReadOptions,
+        cancellation: &CancellationToken,
+    ) -> std::result::Result<(), WeightSourceError>;
+}
+
+#[derive(Clone)]
+pub struct CancellationToken {
+    inner: Arc<AtomicBool>,
+}
+
+impl CancellationToken {
+    pub fn new() -> Self {
+        Self {
+            inner: Arc::new(AtomicBool::new(false)),
+        }
+    }
+    pub fn cancel(&self) {
+        self.inner.store(true, Ordering::SeqCst);
+    }
+    pub fn is_cancelled(&self) -> bool {
+        self.inner.load(Ordering::SeqCst)
+    }
+}
+
+impl Default for CancellationToken {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 pub struct FileWeightSource {
+    source_id: SourceFileId,
     path: PathBuf,
+    total: u64,
 }
 
 impl FileWeightSource {
-    pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
+    pub fn open<P: AsRef<Path>>(source_id: SourceFileId, path: P) -> std::result::Result<Self, WeightSourceError> {
         let path_buf = path.as_ref().to_path_buf();
-        // Check if file exists and can be opened
-        let _ = File::open(&path_buf)?;
-        Ok(Self { path: path_buf })
+        let meta = std::fs::metadata(&path_buf)?;
+        Ok(Self {
+            source_id,
+            path: path_buf,
+            total: meta.len(),
+        })
     }
 }
 
 impl WeightSource for FileWeightSource {
-    fn read_weight_bytes(&self, offset: u64, size: usize, buffer: &mut [u8]) -> Result<()> {
+    fn source_id(&self) -> SourceFileId {
+        self.source_id
+    }
+    fn total_len(&self) -> u64 {
+        self.total
+    }
+    fn read_exact_at(&self, offset: u64, destination: &mut [u8]) -> std::result::Result<(), WeightSourceError> {
+        self.read_exact_at_with_options(offset, destination, &ReadOptions::default(), &CancellationToken::new())
+    }
+    fn read_exact_at_with_options(
+        &self,
+        offset: u64,
+        destination: &mut [u8],
+        options: &ReadOptions,
+        cancellation: &CancellationToken,
+    ) -> std::result::Result<(), WeightSourceError> {
+        let len = destination.len() as u64;
+        if offset.saturating_add(len) > self.total {
+            return Err(WeightSourceError::OutOfBounds {
+                offset,
+                len,
+                total: self.total,
+            });
+        }
+        // chunked read
         let mut file = File::open(&self.path)?;
-        file.seek(SeekFrom::Start(offset))?;
-        file.read_exact(&mut buffer[..size])?;
+        let chunk = options.chunk_bytes.max(1);
+        let mut done = 0u64;
+        while done < len {
+            if cancellation.is_cancelled() {
+                return Err(WeightSourceError::Cancelled);
+            }
+            let n = ((len - done) as usize).min(chunk);
+            use std::io::{Read, Seek, SeekFrom};
+            file.seek(SeekFrom::Start(offset + done))?;
+            file.read_exact(&mut destination[done as usize..done as usize + n])?;
+            done += n as u64;
+        }
+        let _ = options;
+        Ok(())
+    }
+    fn source_info(&self) -> WeightSourceInfo {
+        WeightSourceInfo {
+            source_id: self.source_id,
+            path: self.path.clone(),
+            total_len: self.total,
+        }
+    }
+    fn supported_read_modes(&self) -> ReadModeCapabilities {
+        ReadModeCapabilities {
+            buffered: true,
+            sequential_hint: false,
+            unbuffered: false,
+            unbuffered_alignment: None,
+        }
+    }
+}
+
+// Keep legacy trait for backward compat
+pub trait LegacyWeightSource: Send + Sync {
+    fn read_weight_bytes(&self, offset: u64, size: usize, buffer: &mut [u8]) -> crate::core::Result<()>;
+}
+
+impl LegacyWeightSource for FileWeightSource {
+    fn read_weight_bytes(&self, offset: u64, size: usize, buffer: &mut [u8]) -> crate::core::Result<()> {
+        let mut tmp = vec![0u8; size];
+        // reuse new path
+        let dest = &mut tmp[..];
+        self.read_exact_at(offset, dest).map_err(|e| crate::core::ZoeError::Io(std::io::Error::other(e.to_string())))?;
+        buffer[..size].copy_from_slice(&tmp);
         Ok(())
     }
 }
