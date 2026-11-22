@@ -1,0 +1,14 @@
+[runtime]
+name = "ZOE"
+version = "0.1.0"
+environment = "development"
+log_level = "info"
+worker_threads = 2
+shutdown_timeout_secs = 5
+telemetry_poll_interval_ms = 1000
+
+[hardware]
+target_os = "windows"
+require_avx = true
+require_avx2 = false
+require_cuda = false

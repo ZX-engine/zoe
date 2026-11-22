@@ -1,0 +1,9 @@
+/target/
+/.zx/
+*.tmp
+*.log
+*.gguf
+/bench/
+/soak-output/
+.DS_Store
+Thumbs.db

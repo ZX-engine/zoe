@@ -1,0 +1,7 @@
+[api]
+host = "127.0.0.1"
+port = 8080
+cors_allowed_origins = ["*"]
+request_timeout_secs = 30
+max_concurrent_requests = 16
+enable_admin_endpoints = true

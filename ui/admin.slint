@@ -1,0 +1,272 @@
+import { Button, VerticalBox, HorizontalBox, TabWidget, LineEdit, ScrollView } from "std-widgets.slint";
+
+export component AdminWindow inherits Window {
+    title: "ZOE — Administrative Runtime Console";
+    preferred-width: 900px;
+    preferred-height: 620px;
+    min-width: 780px;
+    min-height: 520px;
+    background: #1e1e24;
+    default-font-size: 13px;
+
+    in-out property <string> cpu_model: "N/A";
+    in-out property <string> cpu_cores: "N/A";
+    in-out property <string> cpu_features: "N/A";
+    
+    in-out property <string> ram_total: "N/A";
+    in-out property <string> ram_available: "N/A";
+    in-out property <string> ram_used: "N/A";
+    in-out property <string> ram_load: "N/A";
+    
+    in-out property <string> disk_total: "N/A";
+    in-out property <string> disk_free: "N/A";
+    
+    in-out property <string> working_set_budget: "2048 MB";
+    in-out property <string> streaming_budget: "1536 MB";
+    in-out property <string> kv_cache_budget: "512 MB";
+    in-out property <string> os_reserved: "1536 MB";
+    in-out property <string> memory_pressure: "Normal";
+
+    in-out property <string> api_status: "Listening on http://127.0.0.1:8080";
+    in-out property <string> inference_status: "Phase 1: Unavailable (Real execution in Phase 2)";
+    in-out property <string> active_model: "None selected";
+    in-out property <int> model_count: 0;
+
+    in-out property <string> status_log: "Runtime started. Listening for incoming connections.";
+    in-out property <string> import_input_path: "";
+    in-out property <string> import_result_message: "";
+
+    callback refresh_telemetry();
+    callback import_model(string);
+
+    VerticalBox {
+        padding: 16px;
+        spacing: 12px;
+
+        // Top Status Header
+        Rectangle {
+            background: #2b2b36;
+            border-radius: 6px;
+            height: 64px;
+
+            HorizontalBox {
+                padding: 12px;
+                alignment: space-between;
+
+                VerticalBox {
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: "ZOE Local AI Runtime & API Server";
+                        color: #ffffff;
+                        font-size: 16px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: "Phase 1: Project Foundation, Core Architecture & Runtime Telemetry";
+                        color: #9aa0a6;
+                        font-size: 11px;
+                    }
+                }
+
+                HorizontalBox {
+                    alignment: center;
+                    spacing: 12px;
+
+                    Rectangle {
+                        background: #3c4043;
+                        border-radius: 4px;
+                        HorizontalBox {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            padding-top: 4px;
+                            padding-bottom: 4px;
+                            Text {
+                                text: root.inference_status;
+                                color: #fbbc04;
+                                font-size: 12px;
+                            }
+                        }
+                    }
+
+                    Button {
+                        text: "Refresh Telemetry";
+                        clicked => {
+                            root.refresh_telemetry();
+                        }
+                    }
+                }
+            }
+        }
+
+        // Tab views
+        TabWidget {
+            Tab {
+                title: "Live Telemetry";
+
+                VerticalBox {
+                    spacing: 12px;
+                    padding: 8px;
+
+                    // Hardware Telemetry Cards
+                    HorizontalBox {
+                        spacing: 12px;
+
+                        // CPU Card
+                        Rectangle {
+                            background: #252530;
+                            border-radius: 6px;
+                            VerticalBox {
+                                padding: 12px;
+                                spacing: 6px;
+                                Text { text: "CPU HARDWARE"; color: #8ab4f8; font-weight: 700; }
+                                Text { text: "Model: " + root.cpu_model; color: #e8eaed; }
+                                Text { text: "Topology: " + root.cpu_cores; color: #e8eaed; }
+                                Text { text: "Instructions: " + root.cpu_features; color: #e8eaed; }
+                            }
+                        }
+
+                        // RAM Card
+                        Rectangle {
+                            background: #252530;
+                            border-radius: 6px;
+                            VerticalBox {
+                                padding: 12px;
+                                spacing: 6px;
+                                Text { text: "PHYSICAL MEMORY (WIN32)"; color: #81c995; font-weight: 700; }
+                                Text { text: "Total RAM: " + root.ram_total; color: #e8eaed; }
+                                Text { text: "Available RAM: " + root.ram_available; color: #e8eaed; }
+                                Text { text: "Used RAM: " + root.ram_used; color: #e8eaed; }
+                                Text { text: "Memory Load: " + root.ram_load; color: #e8eaed; }
+                            }
+                        }
+
+                        // Storage Card
+                        Rectangle {
+                            background: #252530;
+                            border-radius: 6px;
+                            VerticalBox {
+                                padding: 12px;
+                                spacing: 6px;
+                                Text { text: "PRIMARY STORAGE"; color: #f28b82; font-weight: 700; }
+                                Text { text: "Capacity: " + root.disk_total; color: #e8eaed; }
+                                Text { text: "Free Space: " + root.disk_free; color: #e8eaed; }
+                                Text { text: "Storage Type: SATA SSD (Kingston A400)"; color: #9aa0a6; }
+                            }
+                        }
+                    }
+
+                    // Memory Budget Summary
+                    Rectangle {
+                        background: #252530;
+                        border-radius: 6px;
+                        VerticalBox {
+                            padding: 12px;
+                            spacing: 8px;
+                            Text { text: "DYNAMIC MEMORY BUDGET ALLOCATION"; color: #c58af9; font-weight: 700; }
+                            HorizontalBox {
+                                Text { text: "Working Set Limit: " + root.working_set_budget; color: #e8eaed; }
+                                Text { text: "Weight Streaming: " + root.streaming_budget; color: #e8eaed; }
+                                Text { text: "KV Cache Budget: " + root.kv_cache_budget; color: #e8eaed; }
+                                Text { text: "OS Safety Reserve: " + root.os_reserved; color: #e8eaed; }
+                                Text { text: "Pressure: " + root.memory_pressure; color: #81c995; font-weight: 700; }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Tab {
+                title: "Model Management";
+
+                VerticalBox {
+                    spacing: 12px;
+                    padding: 8px;
+
+                    Rectangle {
+                        background: #252530;
+                        border-radius: 6px;
+                        VerticalBox {
+                            padding: 12px;
+                            spacing: 8px;
+                            Text { text: "REGISTERED MODELS"; color: #8ab4f8; font-weight: 700; }
+                            Text { text: "Active Model: " + root.active_model; color: #ffffff; }
+                            Text { text: "Models in Registry: " + root.model_count; color: #9aa0a6; }
+                        }
+                    }
+
+                    Rectangle {
+                        background: #252530;
+                        border-radius: 6px;
+                        VerticalBox {
+                            padding: 12px;
+                            spacing: 8px;
+                            Text { text: "IMPORT & INSPECT LOCAL GGUF MODEL"; color: #8ab4f8; font-weight: 700; }
+                            Text { text: "Specify the absolute path of a local .gguf model file:"; color: #9aa0a6; font-size: 11px; }
+                            
+                            HorizontalBox {
+                                spacing: 8px;
+                                path_input := LineEdit {
+                                    placeholder-text: "C:\\path\\to\\model.gguf";
+                                    text <=> root.import_input_path;
+                                }
+                                Button {
+                                    text: "Inspect & Import";
+                                    clicked => {
+                                        root.import_model(path_input.text);
+                                    }
+                                }
+                            }
+
+                            if root.import_result_message != "": Text {
+                                text: root.import_result_message;
+                                color: #81c995;
+                            }
+                        }
+                    }
+                }
+            }
+
+            Tab {
+                title: "Server & API";
+
+                VerticalBox {
+                    spacing: 12px;
+                    padding: 8px;
+
+                    Rectangle {
+                        background: #252530;
+                        border-radius: 6px;
+                        VerticalBox {
+                            padding: 12px;
+                            spacing: 8px;
+                            Text { text: "LOCAL API ENDPOINTS"; color: #8ab4f8; font-weight: 700; }
+                            Text { text: "Status: " + root.api_status; color: #81c995; }
+                            Text { text: "OpenAI Compatibility: GET /v1/models, POST /v1/chat/completions"; color: #e8eaed; }
+                            Text { text: "Administrative Telemetry: GET /health, GET /api/telemetry, GET /api/status"; color: #e8eaed; }
+                            Text { text: "Note: In Phase 1, completions endpoint reports inference_unavailable (503) per spec."; color: #fbbc04; font-size: 11px; }
+                        }
+                    }
+
+                    Rectangle {
+                        background: #252530;
+                        border-radius: 6px;
+                        VerticalBox {
+                            padding: 12px;
+                            spacing: 8px;
+                            Text { text: "RUNTIME LOG"; color: #8ab4f8; font-weight: 700; }
+                            ScrollView {
+                                height: 120px;
+                                Text {
+                                    text: root.status_log;
+                                    color: #9aa0a6;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
