@@ -54,6 +54,16 @@ cargo run -j 1
 
 By default, the server listens at `http://127.0.0.1:8080` and displays the desktop administrative dashboard.
 
+### Runtime Context Override
+`ZOE_CONTEXT_LENGTH` sets the KV-cache context window for this process without changing the model file or the persisted execution map. It accepts 128–32768 tokens; unset or blank keeps the model's trained context (32768 for Qwen2.5-0.5B). This is intended for memory-constrained hosts:
+
+```powershell
+$env:ZOE_CONTEXT_LENGTH = "2048"
+target\release\zoe.exe
+```
+
+The loaded value is reported as `model_runtime.context_length` by `GET /api/status`.
+
 ### API Endpoints
 - `GET /health`: Server health and subsystem readiness.
 - `GET /v1/models`: OpenAI-compatible model listing.

@@ -498,6 +498,135 @@ fn test_t06_required_tensor_validation() {
     assert!(error.to_string().contains("not contiguous"));
 }
 
+/// P3-04: duplicate tensor names must be rejected before the native backend
+/// sees the map. Two records with the same name would make tensor lookup
+/// ambiguous and could silently shadow a real weight.
+#[test]
+fn test_p3_04_duplicate_tensor_names_rejected() {
+    let map = compiled_test_map();
+    let complete = minimal_complete_map(&map);
+    ExecutionMapValidator::validate(&complete).expect("baseline complete map must validate");
+
+    let mut duplicate = complete;
+    let mut copy = duplicate.tensors[0].clone();
+    copy.offset = duplicate.storage_shards[0].size_bytes / 2;
+    copy.size_bytes = 1;
+    duplicate.tensors.push(copy);
+
+    let error = ExecutionMapValidator::validate(&duplicate)
+        .expect_err("duplicate tensor names must be rejected");
+    assert!(
+        error.to_string().contains("duplicate tensor name"),
+        "unexpected error: {error}"
+    );
+}
+
+/// P3-04: a tensor whose byte range runs past its declared shard must be
+/// rejected. This is the check that prevents a corrupt map from causing an
+/// out-of-bounds read in the weight source.
+#[test]
+fn test_p3_04_tensor_shard_bounds_rejected() {
+    let map = compiled_test_map();
+    let complete = minimal_complete_map(&map);
+    let shard_size = complete.storage_shards[0].size_bytes;
+
+    let mut out_of_bounds = complete.clone();
+    out_of_bounds.tensors[0].offset = shard_size;
+    out_of_bounds.tensors[0].size_bytes = 1;
+    let error = ExecutionMapValidator::validate(&out_of_bounds)
+        .expect_err("tensor past shard end must be rejected");
+    assert!(
+        error.to_string().contains("exceeds storage shard"),
+        "unexpected error: {error}"
+    );
+
+    let mut missing_shard = complete;
+    missing_shard.tensors[0].storage_shard_index = 7;
+    let error = ExecutionMapValidator::validate(&missing_shard)
+        .expect_err("missing shard reference must be rejected");
+    assert!(
+        error.to_string().contains("missing storage shard"),
+        "unexpected error: {error}"
+    );
+}
+
+/// P3-04: an execution map with no storage shards or no tensors is not a
+/// runnable model and must fail closed.
+#[test]
+fn test_p3_04_empty_inventory_rejected() {
+    let map = compiled_test_map();
+    let complete = minimal_complete_map(&map);
+
+    let mut no_shards = complete.clone();
+    no_shards.storage_shards.clear();
+    let error = ExecutionMapValidator::validate(&no_shards)
+        .expect_err("map without storage shards must be rejected");
+    assert!(error.to_string().contains("no storage shards"));
+
+    let mut no_tensors = complete;
+    no_tensors.tensors.clear();
+    let error = ExecutionMapValidator::validate(&no_tensors)
+        .expect_err("map without tensors must be rejected");
+    assert!(error.to_string().contains("no tensors"));
+}
+
+/// P3-04: the K-quant block sizes must match llama.cpp's C structs exactly.
+///
+/// An undercount here makes the execution map claim fewer bytes than the GGUF
+/// actually stores. Native inference still works because llama.cpp uses its own
+/// offsets, but ZOE's budget, shard bounds, and residency accounting become
+/// wrong. The real Qwen2.5-0.5B map exposed this: every Q6_K tensor was 2 bytes
+/// per 256-element block short.
+#[test]
+fn test_p3_04_k_quant_block_sizes() {
+    use zoe::formats::gguf::GgufDType;
+
+    let expected = [
+        (GgufDType::Q2_K, 84u64),
+        (GgufDType::Q3_K, 110),
+        (GgufDType::Q4_K, 144),
+        (GgufDType::Q5_K, 176),
+        (GgufDType::Q6_K, 210),
+        (GgufDType::Q8_K, 292),
+    ];
+    for (dtype, block_bytes) in expected {
+        assert_eq!(
+            dtype.block_traits(),
+            (256, block_bytes as usize),
+            "{dtype} block traits"
+        );
+        assert_eq!(
+            dtype.calculate_size_bytes(256),
+            block_bytes,
+            "{dtype} single block"
+        );
+        assert_eq!(
+            dtype.calculate_size_bytes(512),
+            block_bytes * 2,
+            "{dtype} two blocks"
+        );
+    }
+
+    // Real Qwen2.5-0.5B FFN down projection: 4864 * 896 = 4,358,144 elements.
+    assert_eq!(4_358_144 / 256, 17_024);
+    assert_eq!(GgufDType::Q6_K.calculate_size_bytes(4_358_144), 3_575_040);
+}
+
+fn compiled_test_map() -> ModelExecutionMap {
+    let bytes = build_synthetic_gguf_bytes();
+    let cursor = Cursor::new(bytes);
+    let mut reader = GgufReader::new(cursor);
+    let summary = reader.inspect_summary().unwrap();
+    ExecutionMapCompiler::compile(
+        ModelId::from("qwen2-test"),
+        "fake_path.gguf",
+        &summary,
+        &Qwen2Adapter,
+        10 * 1024 * 1024,
+    )
+    .expect("synthetic map must compile")
+}
+
 #[test]
 fn test_t07_residency_eviction_respects_budget() {
     use std::collections::HashMap;
@@ -525,6 +654,381 @@ fn test_t07_residency_eviction_respects_budget() {
     tracker.clear();
     assert_eq!(tracker.allocated_bytes().as_bytes(), 0);
     assert_eq!(tracker.resident_count(), 0);
+}
+
+#[test]
+fn test_p3_03_weight_residency_cache_evicts_lru_and_accounts_bytes() {
+    use zoe::memory::{ResidencyError, WeightResidencyCache};
+
+    let mut cache = WeightResidencyCache::new(1_000);
+    assert_eq!(cache.budget_bytes(), 1_000);
+
+    // Two groups fit: no eviction.
+    assert!(cache.make_room(0, 400).unwrap().is_empty());
+    cache.insert(0, 400, vec![0xA0; 400]).unwrap();
+    assert!(cache.make_room(1, 400).unwrap().is_empty());
+    cache.insert(1, 400, vec![0xB0; 400]).unwrap();
+    assert_eq!(cache.allocated_bytes().as_bytes(), 800);
+    assert_eq!(cache.resident_order(), vec![0, 1]);
+
+    // A third group forces the oldest (0) out, and its buffer is returned.
+    let evicted = cache.make_room(2, 400).unwrap();
+    assert_eq!(evicted.len(), 1);
+    assert_eq!(evicted[0].0, 0);
+    assert_eq!(evicted[0].1, vec![0xA0; 400]);
+    assert!(!cache.is_resident(0));
+    cache.insert(2, 400, vec![0xC0; 400]).unwrap();
+    assert_eq!(cache.allocated_bytes().as_bytes(), 800);
+    assert_eq!(cache.peak_bytes().as_bytes(), 800);
+    assert_eq!(cache.resident_order(), vec![1, 2]);
+    assert_eq!(cache.get(2).unwrap(), &[0xC0; 400]);
+    assert_eq!(cache.evictions_total(), 1);
+    assert_eq!(cache.admissions_total(), 3);
+
+    // A declared size that differs from the supplied buffer is rejected
+    // without corrupting the accounting.
+    let mismatch = cache.insert(3, 10, vec![0u8; 9]).unwrap_err();
+    assert!(matches!(
+        mismatch,
+        ResidencyError::SizeMismatch {
+            group_index: 3,
+            declared_bytes: 10,
+            actual_bytes: 9
+        }
+    ));
+    assert_eq!(cache.allocated_bytes().as_bytes(), 800);
+    assert_eq!(cache.rejected_total(), 1);
+
+    // A group larger than the whole budget is rejected before anything is
+    // evicted.
+    let too_large = cache.make_room(4, 1_001).unwrap_err();
+    assert!(matches!(
+        too_large,
+        ResidencyError::GroupExceedsBudget {
+            group_index: 4,
+            group_bytes: 1_001,
+            budget_bytes: 1_000
+        }
+    ));
+    assert_eq!(cache.resident_count(), 2);
+    assert_eq!(cache.rejected_total(), 2);
+
+    // Re-inserting a resident group is rejected, not silently duplicated.
+    let duplicate = cache.insert(2, 400, vec![0u8; 400]).unwrap_err();
+    assert!(matches!(
+        duplicate,
+        ResidencyError::AlreadyResident { group_index: 2 }
+    ));
+
+    // Draining returns every buffer and zeroes the accounting.
+    let mut drained = cache.drain();
+    drained.sort_by_key(|(index, _)| *index);
+    assert_eq!(drained.len(), 2);
+    assert_eq!(drained[0].1, vec![0xB0; 400]);
+    assert_eq!(drained[1].1, vec![0xC0; 400]);
+    assert_eq!(cache.allocated_bytes().as_bytes(), 0);
+    assert_eq!(cache.resident_count(), 0);
+}
+
+/// P3-04: the pre-import inventory validator must fail closed on every
+/// corruption class that would otherwise produce garbage reads or a bad map.
+#[test]
+fn test_p3_04_corrupt_gguf_inventory_rejected() {
+    use zoe::model::import::validate_inventory;
+
+    let bytes = build_synthetic_gguf_bytes();
+    let file_size = bytes.len() as u64;
+    let summary = GgufReader::new(Cursor::new(bytes))
+        .inspect_summary()
+        .expect("synthetic summary");
+    validate_inventory(&summary, file_size).expect("synthetic inventory must be valid");
+
+    // 1. Unknown GGML dtype must never reach the map compiler.
+    let mut unknown_dtype = summary.clone();
+    unknown_dtype.tensors[0].dtype = GgufDType::Unknown(99);
+    let error = validate_inventory(&unknown_dtype, file_size).unwrap_err();
+    assert!(
+        error.to_string().contains("unsupported GGML type"),
+        "unexpected error: {error}"
+    );
+
+    // 2. Duplicate tensor names make lookup ambiguous.
+    let mut duplicate = summary.clone();
+    let mut copy = duplicate.tensors[0].clone();
+    copy.offset = duplicate.tensors[1].offset + duplicate.tensors[1].size_bytes;
+    duplicate.tensors.push(copy);
+    let error = validate_inventory(&duplicate, file_size).unwrap_err();
+    assert!(
+        error.to_string().contains("duplicate tensor name"),
+        "unexpected error: {error}"
+    );
+
+    // 3. A tensor with no dimensions has no element count.
+    let mut no_dimensions = summary.clone();
+    no_dimensions.tensors[0].dimensions.clear();
+    let error = validate_inventory(&no_dimensions, file_size).unwrap_err();
+    assert!(
+        error.to_string().contains("no dimensions"),
+        "unexpected error: {error}"
+    );
+
+    // 4. Overlapping non-tied storage would make two tensors alias.
+    let mut overlapping = summary.clone();
+    overlapping.tensors[1].offset = overlapping.tensors[0].offset;
+    let error = validate_inventory(&overlapping, file_size).unwrap_err();
+    assert!(
+        error.to_string().contains("overlaps"),
+        "unexpected error: {error}"
+    );
+
+    // 5. A file truncated inside the last tensor must be rejected.
+    let truncated_size = summary.data_offset + summary.total_tensor_bytes - 1;
+    let error = validate_inventory(&summary, truncated_size).unwrap_err();
+    assert!(
+        error.to_string().contains("truncated model"),
+        "unexpected error: {error}"
+    );
+
+    // 6. A data offset beyond the file is not a model.
+    let error = validate_inventory(&summary, summary.data_offset - 1).unwrap_err();
+    assert!(
+        error.to_string().contains("beyond file size"),
+        "unexpected error: {error}"
+    );
+
+    // 7. Zero unique parameters must fail the test-stage policy input.
+    let mut zero_parameters = summary;
+    zero_parameters.unique_parameters = 0;
+    let error = validate_inventory(&zero_parameters, file_size).unwrap_err();
+    assert!(
+        error.to_string().contains("parameter count"),
+        "unexpected error: {error}"
+    );
+}
+
+struct BlockingTestBackend {
+    status: BackendStatus,
+    metrics: Option<zoe::inference::LoadedModelMetrics>,
+    started: std::sync::Arc<std::sync::Mutex<bool>>,
+    release: std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+}
+
+impl InferenceBackend for BlockingTestBackend {
+    fn name(&self) -> &str {
+        "blocking_test_backend"
+    }
+
+    fn status(&self) -> BackendStatus {
+        self.status.clone()
+    }
+
+    fn load_model(&mut self, _map: &ModelExecutionMap) -> zoe::core::Result<()> {
+        self.status = BackendStatus::Ready;
+        self.metrics = Some(zoe::inference::LoadedModelMetrics {
+            parameter_count: 42,
+            model_size_bytes: 1024,
+            state_size_bytes: 7,
+            context_length: 2048,
+        });
+        Ok(())
+    }
+
+    fn forward_step(&mut self, _token: u32) -> zoe::core::Result<Vec<f32>> {
+        Err(ZoeError::InferenceUnavailable("not implemented".into()))
+    }
+
+    fn generate_with_cancel(
+        &mut self,
+        _prompt: &str,
+        _params: &zoe::inference::GenerationParams,
+        cancel: &std::sync::atomic::AtomicI32,
+    ) -> zoe::core::Result<zoe::inference::GenerationResult> {
+        *self
+            .started
+            .lock()
+            .expect("started lock must not be poisoned") = true;
+        let (lock, condvar) = &*self.release;
+        let mut released = lock.lock().expect("release lock must not be poisoned");
+        while !*released {
+            let (next, _) = condvar
+                .wait_timeout(released, std::time::Duration::from_millis(50))
+                .expect("release wait must not be poisoned");
+            released = next;
+            if cancel.load(std::sync::atomic::Ordering::SeqCst) != 0 {
+                return Err(ZoeError::Cancelled("test generation cancelled".into()));
+            }
+        }
+        Ok(zoe::inference::GenerationResult {
+            text: "ok".into(),
+            prompt_tokens: 1,
+            generated_tokens: 1,
+            finish_reason: "stop".into(),
+        })
+    }
+
+    fn loaded_model_metrics(&self) -> Option<zoe::inference::LoadedModelMetrics> {
+        self.metrics.clone()
+    }
+
+    fn unload(&mut self) -> zoe::core::Result<()> {
+        self.status = BackendStatus::Unloaded;
+        self.metrics = None;
+        Ok(())
+    }
+}
+
+/// P3-07: the soak harness polls `/api/status` while a request is in flight.
+/// Status and loaded-model metrics must never block on the generation mutex.
+#[test]
+fn test_p3_07_status_stays_responsive_during_generation() {
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::time::{Duration, Instant};
+    use zoe::inference::{BackendLifecycle, ChatMessage, GenerationParams, LoadedModelMetrics};
+
+    let started = Arc::new(Mutex::new(false));
+    let release = Arc::new((Mutex::new(false), Condvar::new()));
+    let backend = BlockingTestBackend {
+        status: BackendStatus::Unloaded,
+        metrics: None,
+        started: started.clone(),
+        release: release.clone(),
+    };
+    let lifecycle = Arc::new(BackendLifecycle::with_backend(Box::new(backend)));
+
+    lifecycle
+        .load_model(&compiled_test_map())
+        .expect("test model must load");
+    let metrics: LoadedModelMetrics = lifecycle
+        .loaded_model_metrics()
+        .expect("metrics must be cached after load");
+    assert_eq!(metrics.context_length, 2048);
+
+    let worker = {
+        let lifecycle = lifecycle.clone();
+        std::thread::spawn(move || {
+            lifecycle.generate_chat(
+                &[ChatMessage {
+                    role: "user".into(),
+                    content: "hello".into(),
+                }],
+                &GenerationParams {
+                    max_tokens: 1,
+                    ..GenerationParams::default()
+                },
+            )
+        })
+    };
+
+    let wait_deadline = Instant::now() + Duration::from_secs(5);
+    while !*started.lock().expect("started lock must not be poisoned") {
+        assert!(
+            Instant::now() < wait_deadline,
+            "generation did not start within 5 s"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let poll_started = Instant::now();
+    let status = lifecycle.current_status();
+    let metrics = lifecycle
+        .loaded_model_metrics()
+        .expect("metrics must stay available during generation");
+    let poll_elapsed = poll_started.elapsed();
+
+    assert!(
+        poll_elapsed < Duration::from_secs(1),
+        "status polling blocked for {poll_elapsed:?} while generating"
+    );
+    assert_eq!(status, BackendStatus::Busy);
+    assert_eq!(metrics.context_length, 2048);
+
+    {
+        let (lock, condvar) = &*release;
+        *lock.lock().expect("release lock must not be poisoned") = true;
+        condvar.notify_all();
+    }
+    let result = worker.join().expect("generation worker must not panic");
+    assert!(result.is_ok(), "generation failed: {result:?}");
+    assert_eq!(lifecycle.current_status(), BackendStatus::Ready);
+
+    lifecycle.unload().expect("unload must succeed");
+    assert_eq!(lifecycle.current_status(), BackendStatus::Unloaded);
+    assert!(lifecycle.loaded_model_metrics().is_none());
+    assert!(!lifecycle.is_generating());
+}
+
+#[test]
+fn test_p3_07_context_override_parsing_and_application() {
+    use zoe::app::AppState;
+    use zoe::model::ModelRegistry;
+
+    // Unset/blank means "use the model's trained context".
+    assert_eq!(AppState::parse_context_override(None).unwrap(), None);
+    assert_eq!(AppState::parse_context_override(Some("   ")).unwrap(), None);
+    assert_eq!(
+        AppState::parse_context_override(Some(" 2048 ")).unwrap(),
+        Some(2048)
+    );
+    assert_eq!(
+        AppState::parse_context_override(Some("128")).unwrap(),
+        Some(128)
+    );
+    assert_eq!(
+        AppState::parse_context_override(Some("32768")).unwrap(),
+        Some(32768)
+    );
+
+    // Invalid or out-of-range values must fail closed, never be clamped.
+    for bad in ["abc", "0", "127", "32769", "-1", "2048.5"] {
+        let error = AppState::parse_context_override(Some(bad))
+            .expect_err(&format!("'{bad}' must be rejected"));
+        assert!(
+            error.to_string().contains("ZOE_CONTEXT_LENGTH"),
+            "unexpected error for '{bad}': {error}"
+        );
+    }
+
+    let state = AppState::new_with_context_override(
+        ModelRegistry::new(std::path::PathBuf::from("data").join("test_p307_context.json")),
+        "127.0.0.1:0".into(),
+        Some(2048),
+    );
+    let mut map = compiled_test_map();
+    state
+        .apply_context_override(&mut map)
+        .expect("valid override must apply");
+    assert_eq!(map.context_length, 2048);
+
+    // Requesting more than the model was trained for is rejected and leaves
+    // the map untouched.
+    let too_large = AppState::new_with_context_override(
+        ModelRegistry::new(std::path::PathBuf::from("data").join("test_p307_context2.json")),
+        "127.0.0.1:0".into(),
+        Some(32768),
+    );
+    let mut small_map = compiled_test_map();
+    small_map.context_length = 1024;
+    let error = too_large
+        .apply_context_override(&mut small_map)
+        .expect_err("override above the trained context must fail");
+    assert!(
+        error.to_string().contains("trained context length"),
+        "unexpected error: {error}"
+    );
+    assert_eq!(small_map.context_length, 1024);
+
+    // No override leaves the map unchanged.
+    let plain = AppState::new_with_context_override(
+        ModelRegistry::new(std::path::PathBuf::from("data").join("test_p307_context3.json")),
+        "127.0.0.1:0".into(),
+        None,
+    );
+    let mut unchanged = compiled_test_map();
+    unchanged.context_length = 4096;
+    plain
+        .apply_context_override(&mut unchanged)
+        .expect("no override is a no-op");
+    assert_eq!(unchanged.context_length, 4096);
 }
 
 #[test]

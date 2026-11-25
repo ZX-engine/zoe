@@ -1,9 +1,11 @@
 use super::backend::{
     BackendStatus, ChatMessage, GenerationParams, GenerationResult, InferenceBackend,
+    LoadedModelMetrics,
 };
 use super::unavailable::UnavailableBackend;
 use crate::core::{Result, ZoeError};
 use crate::mapping::ModelExecutionMap;
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Serializes access to a single backend instance.
@@ -11,8 +13,18 @@ use std::sync::{Arc, Mutex, MutexGuard};
 /// Generation is CPU-bound and stateful (one KV cache, one model), so a
 /// process-wide mutex is the correct concurrency model. API handlers call the
 /// synchronous methods from `tokio::task::spawn_blocking`.
+///
+/// A separate cancellation slot lets an unload (or a dropped HTTP request)
+/// stop an in-flight generation without waiting for it to finish naturally.
+/// The slot is deliberately outside the backend mutex: setting the flag must
+/// never block on the generation it is trying to cancel.
 pub struct BackendLifecycle {
     backend: Arc<Mutex<Box<dyn InferenceBackend>>>,
+    current_generation: Arc<Mutex<Option<Arc<AtomicI32>>>>,
+    /// Last known loaded-model metrics. Status polling must stay responsive
+    /// while a generation holds the backend lock, so metrics are cached on
+    /// load and cleared on unload instead of requiring the same mutex.
+    cached_metrics: Arc<Mutex<Option<LoadedModelMetrics>>>,
 }
 
 impl Default for BackendLifecycle {
@@ -22,15 +34,25 @@ impl Default for BackendLifecycle {
 }
 
 impl BackendLifecycle {
+    /// Construct a lifecycle around an explicit backend implementation.
+    ///
+    /// Production code uses [`Self::new`]; this exists so tests and embedders
+    /// can supply a deterministic backend without touching native libraries.
+    pub fn with_backend(backend: Box<dyn InferenceBackend>) -> Self {
+        Self {
+            backend: Arc::new(Mutex::new(backend)),
+            current_generation: Arc::new(Mutex::new(None)),
+            cached_metrics: Arc::new(Mutex::new(None)),
+        }
+    }
+
     pub fn new() -> Self {
         #[allow(clippy::needless_return)]
         #[cfg(zoe_native_available)]
         {
             let native: Box<dyn InferenceBackend> =
                 Box::new(super::native::NativeInferenceBackend::new());
-            return Self {
-                backend: Arc::new(Mutex::new(native)),
-            };
+            return Self::with_backend(native);
         }
 
         #[cfg(not(zoe_native_available))]
@@ -43,9 +65,7 @@ impl BackendLifecycle {
     }
 
     pub fn unavailable<S: Into<String>>(reason: S) -> Self {
-        Self {
-            backend: Arc::new(Mutex::new(Box::new(UnavailableBackend::new(reason)))),
-        }
+        Self::with_backend(Box::new(UnavailableBackend::new(reason)))
     }
 
     fn lock(&self) -> Result<MutexGuard<'_, Box<dyn InferenceBackend>>> {
@@ -55,16 +75,37 @@ impl BackendLifecycle {
     }
 
     pub fn current_status(&self) -> BackendStatus {
-        match self.lock() {
+        match self.backend.try_lock() {
             Ok(backend) => backend.status(),
-            Err(error) => BackendStatus::Error(error.to_string()),
+            // The backend lock is held by an in-flight load, unload, or
+            // generation. Report Busy instead of blocking the HTTP status
+            // handler for the duration of the inference.
+            Err(std::sync::TryLockError::WouldBlock) => BackendStatus::Busy,
+            Err(std::sync::TryLockError::Poisoned(_)) => {
+                BackendStatus::Error("inference backend mutex poisoned".into())
+            }
         }
     }
 
     pub fn backend_name(&self) -> String {
-        match self.lock() {
+        match self.backend.try_lock() {
             Ok(backend) => backend.name().to_string(),
-            Err(_) => "poisoned".into(),
+            Err(std::sync::TryLockError::WouldBlock) => "busy".into(),
+            Err(std::sync::TryLockError::Poisoned(_)) => "poisoned".into(),
+        }
+    }
+
+    pub fn loaded_model_metrics(&self) -> Option<LoadedModelMetrics> {
+        match self.backend.try_lock() {
+            Ok(backend) => backend.loaded_model_metrics(),
+            // Generation holds the backend lock; the cached metrics describe
+            // the model that is still loaded and are safe to report.
+            Err(std::sync::TryLockError::WouldBlock) => self
+                .cached_metrics
+                .lock()
+                .ok()
+                .and_then(|metrics| metrics.clone()),
+            Err(std::sync::TryLockError::Poisoned(_)) => None,
         }
     }
 
@@ -84,40 +125,148 @@ impl BackendLifecycle {
         )
     }
 
+    /// Ask the generation that currently owns the backend to stop early.
+    ///
+    /// This only sets a flag. It never frees native memory, so it is safe to
+    /// call while the native decode loop is running.
+    pub fn cancel_current_generation(&self) {
+        if let Ok(slot) = self.current_generation.lock() {
+            if let Some(token) = slot.as_ref() {
+                token.store(1, Ordering::SeqCst);
+            }
+        }
+    }
+
+    /// True while a generation owns the cancellation slot.
+    ///
+    /// This is a real runtime observation used by status reporting and by the
+    /// lifecycle tests to avoid racing a cancellation request against the
+    /// moment the token is published.
+    pub fn is_generating(&self) -> bool {
+        self.current_generation
+            .lock()
+            .map(|slot| slot.is_some())
+            .unwrap_or(false)
+    }
+
+    fn publish_cancel_token(&self, token: &Arc<AtomicI32>) -> Result<()> {
+        let mut slot = self
+            .current_generation
+            .lock()
+            .map_err(|_| ZoeError::Validation("cancellation slot poisoned".into()))?;
+        *slot = Some(token.clone());
+        Ok(())
+    }
+
+    fn clear_cancel_token(&self, token: &Arc<AtomicI32>) {
+        if let Ok(mut slot) = self.current_generation.lock() {
+            let is_current = slot
+                .as_ref()
+                .map(|current| Arc::ptr_eq(current, token))
+                .unwrap_or(false);
+            if is_current {
+                *slot = None;
+            }
+        }
+    }
+
+    fn ensure_ready(backend: &dyn InferenceBackend) -> Result<()> {
+        let status = backend.status();
+        if matches!(status, BackendStatus::Ready | BackendStatus::Busy) {
+            return Ok(());
+        }
+        let message = match status {
+            BackendStatus::Unloaded => "no model is loaded".to_string(),
+            BackendStatus::Error(message) => message,
+            BackendStatus::Unavailable(message) => message,
+            BackendStatus::Ready | BackendStatus::Busy => "backend became unavailable".to_string(),
+        };
+        Err(ZoeError::InferenceUnavailable(message))
+    }
+
     pub fn load_model(&self, map: &ModelExecutionMap) -> Result<()> {
+        // Loading replaces the single native instance. Cancel any in-flight
+        // generation first so the caller does not wait for a full completion.
+        self.cancel_current_generation();
         let mut backend = self.lock()?;
-        backend.load_model(map)
+        let result = backend.load_model(map);
+        let metrics = if result.is_ok() {
+            backend.loaded_model_metrics()
+        } else {
+            None
+        };
+        if let Ok(mut cached) = self.cached_metrics.lock() {
+            *cached = metrics;
+        }
+        result
     }
 
     pub fn format_chat(&self, messages: &[ChatMessage]) -> Result<String> {
         let backend = self.lock()?;
-        if !matches!(backend.status(), BackendStatus::Ready | BackendStatus::Busy) {
-            return Err(ZoeError::InferenceUnavailable(
-                "no model is loaded".to_string(),
-            ));
-        }
+        Self::ensure_ready(backend.as_ref())?;
         backend.format_chat(messages)
     }
 
     pub fn generate(&self, prompt: &str, params: &GenerationParams) -> Result<GenerationResult> {
+        let token = Arc::new(AtomicI32::new(0));
         let mut backend = self.lock()?;
-        let status = backend.status();
-        if !matches!(status, BackendStatus::Ready | BackendStatus::Busy) {
-            let message = match status {
-                BackendStatus::Unloaded => "no model is loaded".to_string(),
-                BackendStatus::Error(message) => message,
-                BackendStatus::Unavailable(message) => message,
-                BackendStatus::Ready | BackendStatus::Busy => {
-                    "backend became unavailable".to_string()
-                }
-            };
-            return Err(ZoeError::InferenceUnavailable(message));
+        Self::ensure_ready(backend.as_ref())?;
+        self.publish_cancel_token(&token)?;
+        let result = backend.generate_with_cancel(prompt, params, &token);
+        self.clear_cancel_token(&token);
+        result
+    }
+
+    /// Render the chat transcript and generate under a single backend lock.
+    ///
+    /// Keeping formatting and generation in one critical section prevents an
+    /// unload/reload from swapping the model between the two steps.
+    pub fn generate_chat(
+        &self,
+        messages: &[ChatMessage],
+        params: &GenerationParams,
+    ) -> Result<GenerationResult> {
+        self.generate_chat_cancelable(messages, params, Arc::new(AtomicI32::new(0)))
+    }
+
+    /// Like [`Self::generate_chat`], but observes a caller-owned cancellation
+    /// flag.
+    ///
+    /// The API creates the flag before spawning the blocking task and keeps a
+    /// guard that sets it if the HTTP handler is dropped (client disconnect).
+    /// The same flag is published in the lifecycle slot so an unload can also
+    /// stop the generation.
+    pub fn generate_chat_cancelable(
+        &self,
+        messages: &[ChatMessage],
+        params: &GenerationParams,
+        cancel: Arc<AtomicI32>,
+    ) -> Result<GenerationResult> {
+        let mut backend = self.lock()?;
+        if cancel.load(Ordering::SeqCst) != 0 {
+            return Err(ZoeError::Cancelled(
+                "request was cancelled before generation started".into(),
+            ));
         }
-        backend.generate(prompt, params)
+        Self::ensure_ready(backend.as_ref())?;
+        self.publish_cancel_token(&cancel)?;
+        let result = (|| {
+            let prompt = backend.format_chat(messages)?;
+            backend.generate_with_cancel(&prompt, params, &cancel)
+        })();
+        self.clear_cancel_token(&cancel);
+        result
     }
 
     pub fn unload(&self) -> Result<()> {
+        // Stop the in-flight generation before waiting for the backend lock;
+        // otherwise unload would block until the full completion is produced.
+        self.cancel_current_generation();
         let mut backend = self.lock()?;
-        backend.unload()
+        let result = backend.unload();
+        if let Ok(mut cached) = self.cached_metrics.lock() {
+            *cached = None;
+        }
+        result
     }
 }

@@ -7,6 +7,105 @@ pub struct ExecutionMapValidator;
 
 impl ExecutionMapValidator {
     pub fn validate(map: &ModelExecutionMap) -> Result<()> {
+        // 0. Validate storage shards and the tensor inventory.
+        //
+        // A persisted map is untrusted input on the load path. Duplicate
+        // tensor names, out-of-range shard indices, and offsets that run past
+        // the declared shard size would otherwise reach the native backend and
+        // fail there with a less actionable error (or, worse, read the wrong
+        // bytes if the checks were absent).
+        if map.storage_shards.is_empty() {
+            return Err(ZoeError::InvalidExecutionMap(
+                "execution map declares no storage shards".into(),
+            ));
+        }
+        if map.tensors.is_empty() {
+            return Err(ZoeError::InvalidExecutionMap(
+                "execution map declares no tensors".into(),
+            ));
+        }
+        if map.total_parameters == 0 {
+            return Err(ZoeError::InvalidExecutionMap(
+                "execution map declares zero parameters".into(),
+            ));
+        }
+
+        let mut shard_sizes: BTreeMap<usize, u64> = BTreeMap::new();
+        for (expected, shard) in map.storage_shards.iter().enumerate() {
+            if shard.shard_index != expected {
+                return Err(ZoeError::InvalidExecutionMap(format!(
+                    "storage shard index mismatch: expected {expected}, got {}",
+                    shard.shard_index
+                )));
+            }
+            if shard.path.trim().is_empty() {
+                return Err(ZoeError::InvalidExecutionMap(format!(
+                    "storage shard {} has an empty path",
+                    shard.shard_index
+                )));
+            }
+            if shard_sizes
+                .insert(shard.shard_index, shard.size_bytes)
+                .is_some()
+            {
+                return Err(ZoeError::InvalidExecutionMap(format!(
+                    "duplicate storage shard index {}",
+                    shard.shard_index
+                )));
+            }
+        }
+
+        let total_shard_bytes = shard_sizes.values().try_fold(0u64, |total, size| {
+            total.checked_add(*size).ok_or_else(|| {
+                ZoeError::InvalidExecutionMap("storage shard sizes overflow u64 when summed".into())
+            })
+        })?;
+        if map.total_weight_bytes > total_shard_bytes {
+            return Err(ZoeError::InvalidExecutionMap(format!(
+                "map declares {} weight bytes but storage shards total only {}",
+                map.total_weight_bytes, total_shard_bytes
+            )));
+        }
+        if map.data_offset.checked_add(total_shard_bytes).is_none() {
+            return Err(ZoeError::InvalidExecutionMap(format!(
+                "data offset {} plus storage shard bytes {} overflows u64",
+                map.data_offset, total_shard_bytes
+            )));
+        }
+
+        let mut tensor_names: HashSet<&str> = HashSet::new();
+        for tensor in &map.tensors {
+            if !tensor_names.insert(tensor.name.as_str()) {
+                return Err(ZoeError::InvalidExecutionMap(format!(
+                    "duplicate tensor name '{}'",
+                    tensor.name
+                )));
+            }
+            let shard_size = shard_sizes
+                .get(&tensor.storage_shard_index)
+                .ok_or_else(|| {
+                    ZoeError::InvalidExecutionMap(format!(
+                        "tensor '{}' references missing storage shard {}",
+                        tensor.name, tensor.storage_shard_index
+                    ))
+                })?;
+            let end = tensor
+                .offset
+                .checked_add(tensor.size_bytes)
+                .ok_or_else(|| {
+                    ZoeError::InvalidExecutionMap(format!(
+                        "tensor '{}' offset {} + size {} overflows u64",
+                        tensor.name, tensor.offset, tensor.size_bytes
+                    ))
+                })?;
+            if end > *shard_size {
+                return Err(ZoeError::InvalidExecutionMap(format!(
+                    "tensor '{}' byte range {}..{} exceeds storage shard {} size {}",
+                    tensor.name, tensor.offset, end, tensor.storage_shard_index, shard_size
+                )));
+            }
+        }
+
         // 1. Validate topological dependency order
         for (i, group) in map.execution_groups.iter().enumerate() {
             if group.group_index != i {

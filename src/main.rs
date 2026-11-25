@@ -1,6 +1,5 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use tokio::sync::watch;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 use zoe::api::ApiServer;
@@ -33,11 +32,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let registry_path = PathBuf::from("data").join("models.json");
     let registry = ModelRegistry::new(registry_path);
 
-    // 5. Initialize shared AppState
-    let state = AppState::new(registry, server_addr.to_string());
+    // 5. Initialize shared AppState. `ZOE_CONTEXT_LENGTH` is the documented
+    //    runtime override for the KV-cache context window; the persisted map
+    //    and model file are never modified.
+    let context_override =
+        AppState::parse_context_override(std::env::var("ZOE_CONTEXT_LENGTH").ok().as_deref())?;
+    if let Some(context_length) = context_override {
+        tracing::info!("Runtime context length override: {context_length} tokens");
+    }
+    let state =
+        AppState::new_with_context_override(registry, server_addr.to_string(), context_override);
 
-    // 6. Setup graceful shutdown channel
-    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    // 6. Setup graceful shutdown channel owned by AppState
+    let shutdown_rx = state.shutdown_receiver();
+    let wait_shutdown_rx = shutdown_rx.clone();
 
     // 7. Spawn background telemetry loop
     RuntimeLifecycle::spawn_telemetry_loop(state.clone(), shutdown_rx.clone());
@@ -61,15 +69,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tracing::info!("UI smoke test mode: initializing Slint window and exiting.");
         zoe::ui::run_ui_smoke_test()?;
         tracing::info!("UI smoke test OK");
-        let _ = shutdown_tx.send(true);
+        state.request_shutdown();
         let _ = server_handle.await;
         return Ok(());
     }
 
     if is_headless {
         tracing::info!("ZOE running in HEADLESS mode (UI disabled). Press Ctrl+C to terminate.");
-        RuntimeLifecycle::wait_for_shutdown_signal().await;
-        let _ = shutdown_tx.send(true);
+        RuntimeLifecycle::wait_for_shutdown_or_signal(wait_shutdown_rx).await;
+        state.request_shutdown();
     } else {
         tracing::info!("Initializing administrative desktop UI (Software Renderer)...");
         // Slint UI runs on the current thread
@@ -78,7 +86,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             tracing::error!("Administrative UI error: {}", e);
         }
         tracing::info!("Administrative UI closed by user. Initiating runtime shutdown...");
-        let _ = shutdown_tx.send(true);
+        state.request_shutdown();
     }
 
     // Wait for server to finish draining connections

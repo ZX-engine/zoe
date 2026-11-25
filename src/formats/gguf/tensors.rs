@@ -100,13 +100,22 @@ impl GgufDType {
             Self::Q5_1 => (32, 24),
             Self::Q8_0 => (32, 34),
             Self::Q8_1 => (32, 36),
-            // K-quants (block size 256)
-            Self::Q2_K => (256, 256 / 16 * 4 + 256 / 4 + 2 * 2),
-            Self::Q3_K => (256, 256 / 8 + 256 / 4 + 12),
-            Self::Q4_K => (256, 256 / 2 + 12),
-            Self::Q5_K => (256, 256 / 2 + 256 / 8 + 12),
-            Self::Q6_K => (256, 256 / 2 + 256 / 4 + 256 / 16),
-            Self::Q8_K => (256, 256 + 256 / 8),
+            // K-quants (super-block size 256). These formulas mirror the C
+            // structs in llama.cpp `ggml-common.h`; the byte counts are
+            // asserted by `test_p3_04_k_quant_block_sizes`.
+            //
+            // Q2_K: d + dmin (4) + 16 scales + 64 quants            = 84
+            // Q3_K: d (2) + 64 quants + 32 high bits + 12 scales     = 110
+            // Q4_K: d + dmin (4) + 12 scales + 128 quants            = 144
+            // Q5_K: d + dmin (4) + 12 scales + 128 quants + 32 high  = 176
+            // Q6_K: d (2) + 16 scales + 192 quants                   = 210
+            // Q8_K: d (4) + 256 quants + 16 i16 block sums (32)      = 292
+            Self::Q2_K => (256, 2 * 2 + 256 / 16 + 256 / 4),
+            Self::Q3_K => (256, 2 + 256 / 4 + 256 / 8 + 12),
+            Self::Q4_K => (256, 2 * 2 + 12 + 256 / 2),
+            Self::Q5_K => (256, 2 * 2 + 12 + 256 / 2 + 256 / 8),
+            Self::Q6_K => (256, 2 + 256 / 16 + 3 * 256 / 4),
+            Self::Q8_K => (256, 4 + 256 + 256 / 16 * 2),
             Self::Unknown(_) => (1, 1),
         }
     }

@@ -74,6 +74,13 @@ impl OpenAiErrorResponse {
             )),
         )
     }
+
+    pub fn cancelled<M: Into<String>>(detail: M) -> (StatusCode, Json<Self>) {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(Self::new(detail, "server_error", "inference_cancelled")),
+        )
+    }
 }
 
 impl IntoResponse for OpenAiErrorResponse {

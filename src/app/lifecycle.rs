@@ -31,4 +31,29 @@ impl RuntimeLifecycle {
             tracing::info!("Received CTRL+C shutdown signal.");
         }
     }
+
+    /// Wait until either CTRL+C is pressed or the runtime shutdown watch is
+    /// signalled (for example by `POST /api/runtime/shutdown`).
+    ///
+    /// Headless mode uses this so an API-requested shutdown terminates the
+    /// process cleanly instead of waiting forever for a console event.
+    pub async fn wait_for_shutdown_or_signal(mut shutdown_rx: watch::Receiver<bool>) {
+        if *shutdown_rx.borrow() {
+            return;
+        }
+        tokio::select! {
+            _ = Self::wait_for_shutdown_signal() => {}
+            changed = shutdown_rx.changed() => {
+                match changed {
+                    Ok(()) if *shutdown_rx.borrow() => {
+                        tracing::info!("Runtime shutdown requested via API.");
+                    }
+                    Ok(()) => {}
+                    Err(_) => {
+                        tracing::warn!("Shutdown channel closed before a shutdown signal.");
+                    }
+                }
+            }
+        }
+    }
 }

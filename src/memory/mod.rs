@@ -7,5 +7,5 @@ pub mod telemetry;
 pub use budget::MemoryBudget;
 pub use eviction::SequentialEvictionPolicy;
 pub use pressure::{MemoryPressureLevel, MemoryPressureMonitor};
-pub use residency::ResidencyTracker;
+pub use residency::{ResidencyError, ResidencyTracker, WeightResidencyCache};
 pub use telemetry::*;

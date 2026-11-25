@@ -16,6 +16,7 @@ pub struct RuntimeMetrics {
     pub model_loads_total: AtomicU64,
     pub model_unloads_total: AtomicU64,
     pub rejected_requests_total: AtomicU64,
+    pub cancelled_requests_total: AtomicU64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -28,6 +29,7 @@ pub struct MetricsSnapshot {
     pub model_loads_total: u64,
     pub model_unloads_total: u64,
     pub rejected_requests_total: u64,
+    pub cancelled_requests_total: u64,
 }
 
 impl RuntimeMetrics {
@@ -51,6 +53,7 @@ impl RuntimeMetrics {
             model_loads_total: self.model_loads_total.load(Ordering::Relaxed),
             model_unloads_total: self.model_unloads_total.load(Ordering::Relaxed),
             rejected_requests_total: self.rejected_requests_total.load(Ordering::Relaxed),
+            cancelled_requests_total: self.cancelled_requests_total.load(Ordering::Relaxed),
         }
     }
 

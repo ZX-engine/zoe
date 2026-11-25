@@ -50,6 +50,20 @@ pub struct GenerationResult {
     pub finish_reason: String,
 }
 
+/// Native measurements reported by the loaded backend.
+///
+/// These values come from the backend itself (for llama.cpp:
+/// `llama_model_n_params`, `llama_model_size`, `llama_state_get_size`) and are
+/// only present while a model is loaded. They are never synthesized from the
+/// execution map.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LoadedModelMetrics {
+    pub parameter_count: u64,
+    pub model_size_bytes: u64,
+    pub state_size_bytes: u64,
+    pub context_length: u32,
+}
+
 pub trait InferenceBackend: Send + Sync {
     fn name(&self) -> &str;
     fn status(&self) -> BackendStatus;
@@ -74,6 +88,22 @@ pub trait InferenceBackend: Send + Sync {
         Err(ZoeError::InferenceUnavailable(
             "this backend does not implement text generation".into(),
         ))
+    }
+    /// Generate while observing a cooperative cancellation flag.
+    ///
+    /// Backends that cannot interrupt a generation safely ignore the flag and
+    /// fall back to the ordinary `generate` implementation.
+    fn generate_with_cancel(
+        &mut self,
+        prompt: &str,
+        params: &GenerationParams,
+        cancel: &std::sync::atomic::AtomicI32,
+    ) -> Result<GenerationResult> {
+        let _ = cancel;
+        self.generate(prompt, params)
+    }
+    fn loaded_model_metrics(&self) -> Option<LoadedModelMetrics> {
+        None
     }
     fn unload(&mut self) -> Result<()>;
 }

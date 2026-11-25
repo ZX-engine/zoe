@@ -1,9 +1,12 @@
+use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::Arc;
 
 use super::errors::OpenAiErrorResponse;
 use super::models::{ModelListResponse, ModelObject};
@@ -11,7 +14,7 @@ use crate::app::AppState;
 use crate::core::types::ModelId;
 use crate::core::ZoeError;
 use crate::inference::{BackendStatus, ChatMessage, GenerationParams, GenerationResult};
-use crate::mapping::ExecutionMapPersistence;
+use crate::mapping::{ExecutionMapPersistence, ExecutionMapValidator};
 use crate::model::{ModelImportPolicy, ModelImporter};
 
 const PHASE: u32 = 2;
@@ -24,6 +27,8 @@ pub struct HealthResponse {
     pub runtime: String,
     pub phase: u32,
     pub inference_backend: String,
+    pub instance_id: String,
+    pub pid: u32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -104,6 +109,7 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/models/import", post(import_model_handler))
         .route("/api/models/{model_id}/load", post(load_model_handler))
         .route("/api/runtime/unload", post(unload_model_handler))
+        .route("/api/runtime/shutdown", post(shutdown_handler))
         .with_state(state)
 }
 
@@ -114,6 +120,8 @@ async fn health_handler(State(state): State<AppState>) -> Json<HealthResponse> {
         runtime: "ZOE".into(),
         phase: PHASE,
         inference_backend: format!("{:?}", backend_status),
+        instance_id: state.instance_id.clone(),
+        pid: std::process::id(),
     })
 }
 
@@ -231,17 +239,42 @@ fn validate_chat_request(
     })
 }
 
+/// Sets the cancellation flag when the handler future is dropped.
+///
+/// Axum drops the response future when the client disconnects. Dropping this
+/// guard therefore asks the native decode loop to stop at its next check
+/// instead of running a completion nobody will receive.
+struct CancellationGuard(Arc<AtomicI32>);
+
+impl Drop for CancellationGuard {
+    fn drop(&mut self) {
+        self.0.store(1, Ordering::SeqCst);
+    }
+}
+
 async fn chat_completions_handler(
     State(state): State<AppState>,
-    Json(request): Json<ChatCompletionRequest>,
+    payload: Result<Json<ChatCompletionRequest>, JsonRejection>,
 ) -> Response {
+    let Json(request) = match payload {
+        Ok(payload) => payload,
+        Err(rejection) => {
+            state
+                .metrics
+                .rejected_requests_total
+                .fetch_add(1, Ordering::Relaxed);
+            return OpenAiErrorResponse::bad_request(format!("invalid request body: {rejection}"))
+                .into_response();
+        }
+    };
+
     let params = match validate_chat_request(&request) {
         Ok(params) => params,
         Err(error) => {
             state
                 .metrics
                 .rejected_requests_total
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                .fetch_add(1, Ordering::Relaxed);
             return error.into_response();
         }
     };
@@ -251,7 +284,7 @@ async fn chat_completions_handler(
         state
             .metrics
             .rejected_requests_total
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            .fetch_add(1, Ordering::Relaxed);
         return backend_error(status).into_response();
     }
 
@@ -269,27 +302,38 @@ async fn chat_completions_handler(
     let backend = state.backend.clone();
     let messages = request.messages.clone();
     let metrics = state.metrics.clone();
+    let cancel = Arc::new(AtomicI32::new(0));
+    let guard = CancellationGuard(cancel.clone());
     metrics
         .inference_requests_total
-        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        .fetch_add(1, Ordering::Relaxed);
 
     let join = tokio::task::spawn_blocking(move || -> crate::core::Result<GenerationResult> {
-        let prompt = backend.format_chat(&messages)?;
-        backend.generate(&prompt, &params)
+        backend.generate_chat_cancelable(&messages, &params, cancel)
     })
     .await;
+    drop(guard);
 
     let result = match join {
         Ok(Ok(result)) => result,
         Ok(Err(error)) => {
-            metrics
-                .inference_errors_total
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             return match error {
+                ZoeError::Cancelled(message) => {
+                    metrics
+                        .cancelled_requests_total
+                        .fetch_add(1, Ordering::Relaxed);
+                    OpenAiErrorResponse::cancelled(message).into_response()
+                }
                 ZoeError::InferenceUnavailable(message) => {
+                    metrics
+                        .inference_errors_total
+                        .fetch_add(1, Ordering::Relaxed);
                     OpenAiErrorResponse::inference_unavailable(message).into_response()
                 }
                 other => {
+                    metrics
+                        .inference_errors_total
+                        .fetch_add(1, Ordering::Relaxed);
                     OpenAiErrorResponse::inference_unavailable(other.to_string()).into_response()
                 }
             };
@@ -297,7 +341,7 @@ async fn chat_completions_handler(
         Err(join_error) => {
             metrics
                 .inference_errors_total
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                .fetch_add(1, Ordering::Relaxed);
             return OpenAiErrorResponse::inference_unavailable(format!(
                 "inference task failed: {join_error}"
             ))
@@ -353,10 +397,14 @@ async fn status_handler(State(state): State<AppState>) -> impl IntoResponse {
     Json(serde_json::json!({
         "runtime": "ZOE",
         "phase": PHASE,
+        "instance_id": state.instance_id,
+        "pid": std::process::id(),
         "server_address": state.server_address,
         "backend_status": backend_status,
         "backend_name": backend_name,
         "model_loaded": state.backend.is_model_loaded(),
+        "generating": state.backend.is_generating(),
+        "model_runtime": state.backend.loaded_model_metrics(),
         "registered_models_count": registry.count(),
         "active_model": registry.active_model().map(|m| &m.name),
         "hardware": *hw,
@@ -389,8 +437,11 @@ async fn metrics_handler(State(state): State<AppState>) -> impl IntoResponse {
     Json(serde_json::json!({
         "runtime": "ZOE",
         "phase": PHASE,
+        "instance_id": state.instance_id,
+        "pid": std::process::id(),
         "metrics": metrics,
         "backend_status": backend_status,
+        "model_runtime": state.backend.loaded_model_metrics(),
         "memory_pressure": memory_pressure,
         "memory_sampled_at_epoch_ms": memory_sampled_at,
     }))
@@ -398,8 +449,11 @@ async fn metrics_handler(State(state): State<AppState>) -> impl IntoResponse {
 
 async fn import_model_handler(
     State(state): State<AppState>,
-    Json(payload): Json<ImportModelRequest>,
+    payload: Result<Json<ImportModelRequest>, JsonRejection>,
 ) -> Result<Json<ImportModelResponse>, (StatusCode, Json<OpenAiErrorResponse>)> {
+    let Json(payload) = payload.map_err(|rejection| {
+        OpenAiErrorResponse::bad_request(format!("invalid request body: {rejection}"))
+    })?;
     let budget_bytes = {
         let budget = state.memory_budget.read().await;
         budget.weight_streaming_budget.as_bytes()
@@ -470,8 +524,18 @@ async fn load_model_handler(
 
     let backend = state.backend.clone();
     let parameter_count = descriptor.parameter_count;
+    let context_state = state.clone();
     let loaded = tokio::task::spawn_blocking(move || -> crate::core::Result<()> {
-        let map = ExecutionMapPersistence::load_from_file(&map_path)?;
+        let mut map = ExecutionMapPersistence::load_from_file(&map_path)?;
+        // A persisted map is untrusted input on the load path: it may have
+        // been edited, truncated, or produced by a different version. Validate
+        // structure, shard bounds, and required tensor roles before handing it
+        // to the native backend.
+        ExecutionMapValidator::validate(&map)?;
+        ExecutionMapValidator::validate_required_tensors(&map)?;
+        // Apply the documented runtime context override only after the
+        // untrusted persisted map has been validated.
+        context_state.apply_context_override(&mut map)?;
         backend.load_model(&map)
     })
     .await
@@ -525,4 +589,22 @@ async fn unload_model_handler(
         "success": true,
         "backend_status": state.backend.current_status(),
     })))
+}
+
+/// Request a graceful runtime shutdown.
+///
+/// The response is returned first; the actual stop signal is delivered after a
+/// short delay so the client sees a successful reply. The soak harness uses
+/// this endpoint to stop its own server process deterministically.
+async fn shutdown_handler(State(state): State<AppState>) -> impl IntoResponse {
+    tracing::info!("Graceful shutdown requested through the API");
+    state.request_shutdown();
+    (
+        StatusCode::ACCEPTED,
+        Json(serde_json::json!({
+            "success": true,
+            "message": "shutdown scheduled",
+            "instance_id": state.instance_id,
+        })),
+    )
 }

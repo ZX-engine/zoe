@@ -3,7 +3,7 @@ slint::include_modules!();
 use crate::app::AppState;
 use crate::core::Result;
 use crate::inference::BackendStatus;
-use crate::mapping::ExecutionMapPersistence;
+use crate::mapping::{ExecutionMapPersistence, ExecutionMapValidator};
 use crate::model::ModelImporter;
 use slint::{ComponentHandle, SharedString};
 
@@ -157,10 +157,17 @@ impl AdminUiController {
                 };
 
                 let backend = state.backend.clone();
+                let context_state = state.clone();
                 let model_name = descriptor.name.clone();
                 let model_id = descriptor.id.clone();
                 let loaded = tokio::task::spawn_blocking(move || -> crate::core::Result<()> {
-                    let map = ExecutionMapPersistence::load_from_file(&map_path)?;
+                    let mut map = ExecutionMapPersistence::load_from_file(&map_path)?;
+                    // The UI load path consumes the same untrusted persisted
+                    // map as the API; validate it before native load.
+                    ExecutionMapValidator::validate(&map)?;
+                    ExecutionMapValidator::validate_required_tensors(&map)?;
+                    // Same documented runtime context override as the API.
+                    context_state.apply_context_override(&mut map)?;
                     backend.load_model(&map)
                 })
                 .await;

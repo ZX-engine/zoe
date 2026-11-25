@@ -26,6 +26,9 @@ pub enum ZoeError {
     #[error("Inference unavailable in Phase 1: {0}")]
     InferenceUnavailable(String),
 
+    #[error("Operation cancelled: {0}")]
+    Cancelled(String),
+
     #[error("Model not found in registry: {0}")]
     ModelNotFound(String),
 

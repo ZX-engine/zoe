@@ -41,6 +41,7 @@ extern "C" {
         arch_len: c_int,
     ) -> c_int;
     fn zoe_llama_n_ctx(handle: *mut ZoeLlama) -> c_int;
+    fn zoe_llama_sizes(handle: *mut ZoeLlama, model_size: *mut u64, state_size: *mut u64) -> c_int;
     fn zoe_llama_format_chat_multi(
         handle: *mut ZoeLlama,
         roles: *const *const c_char,
@@ -67,6 +68,23 @@ extern "C" {
         err: *mut c_char,
         err_len: c_int,
     ) -> c_int;
+    fn zoe_llama_generate_cancelable(
+        handle: *mut ZoeLlama,
+        prompt: *const c_char,
+        max_tokens: c_int,
+        temperature: f32,
+        top_k: c_int,
+        top_p: f32,
+        seed: u32,
+        cancel: *const c_int,
+        out: *mut c_char,
+        out_len: c_int,
+        out_written: *mut c_int,
+        prompt_tokens: *mut c_int,
+        generated_tokens: *mut c_int,
+        err: *mut c_char,
+        err_len: c_int,
+    ) -> c_int;
 }
 
 static BACKEND_INIT: Once = Once::new();
@@ -81,6 +99,12 @@ pub struct NativeModelInfo {
     pub head_count_kv: i32,
     pub description: String,
     pub architecture: String,
+    /// Configured context length requested at load time.
+    pub context_length: u32,
+    /// Bytes llama.cpp reports for the mapped model (`llama_model_size`).
+    pub model_size_bytes: u64,
+    /// Bytes llama.cpp reports for the context state (`llama_state_get_size`).
+    pub state_size_bytes: u64,
 }
 
 pub struct NativeLlama {
@@ -160,6 +184,16 @@ impl NativeLlama {
         info.head_count_kv = n_head_kv;
         info.description = c_buffer_to_string(&desc);
         info.architecture = c_buffer_to_string(&arch);
+        info.context_length = n_ctx as u32;
+
+        let mut model_size = 0u64;
+        let mut state_size = 0u64;
+        // SAFETY: handle is valid and both output pointers refer to live locals.
+        let sizes_rc = unsafe { zoe_llama_sizes(handle, &mut model_size, &mut state_size) };
+        if sizes_rc == 0 {
+            info.model_size_bytes = model_size;
+            info.state_size_bytes = state_size;
+        }
 
         Ok((Self { handle }, info))
     }
@@ -230,6 +264,17 @@ impl NativeLlama {
     }
 
     pub fn generate(&self, prompt: &str, params: &GenerationParams) -> Result<GenerationResult> {
+        self.generate_with_cancel(prompt, params, None)
+    }
+
+    /// Generate a completion, optionally observing a cooperative cancellation
+    /// flag. The flag is owned by the caller; this method only reads it.
+    pub fn generate_with_cancel(
+        &self,
+        prompt: &str,
+        params: &GenerationParams,
+        cancel: Option<&std::sync::atomic::AtomicI32>,
+    ) -> Result<GenerationResult> {
         let c_prompt = CString::new(prompt)
             .map_err(|_| ZoeError::Validation("prompt contains a NUL byte".into()))?;
         let max_tokens = params.max_tokens.max(1).min(i32::MAX as usize) as c_int;
@@ -244,27 +289,52 @@ impl NativeLlama {
         let mut generated_tokens = 0i32;
 
         // SAFETY: the handle is valid and serialized by the caller. Every
-        // output pointer refers to a live local variable.
+        // output pointer refers to a live local variable. `cancel` points to a
+        // live AtomicI32 that the C loop reads atomically-compatible ints from.
         let rc = unsafe {
-            zoe_llama_generate(
-                self.handle,
-                c_prompt.as_ptr(),
-                max_tokens,
-                params.temperature,
-                params.top_k,
-                params.top_p,
-                params.seed,
-                out.as_mut_ptr(),
-                out.len() as c_int,
-                &mut written,
-                &mut prompt_tokens,
-                &mut generated_tokens,
-                err.as_mut_ptr(),
-                err.len() as c_int,
-            )
+            match cancel {
+                Some(flag) => zoe_llama_generate_cancelable(
+                    self.handle,
+                    c_prompt.as_ptr(),
+                    max_tokens,
+                    params.temperature,
+                    params.top_k,
+                    params.top_p,
+                    params.seed,
+                    flag.as_ptr(),
+                    out.as_mut_ptr(),
+                    out.len() as c_int,
+                    &mut written,
+                    &mut prompt_tokens,
+                    &mut generated_tokens,
+                    err.as_mut_ptr(),
+                    err.len() as c_int,
+                ),
+                None => zoe_llama_generate(
+                    self.handle,
+                    c_prompt.as_ptr(),
+                    max_tokens,
+                    params.temperature,
+                    params.top_k,
+                    params.top_p,
+                    params.seed,
+                    out.as_mut_ptr(),
+                    out.len() as c_int,
+                    &mut written,
+                    &mut prompt_tokens,
+                    &mut generated_tokens,
+                    err.as_mut_ptr(),
+                    err.len() as c_int,
+                ),
+            }
         };
         if rc < 0 {
-            return Err(ZoeError::InferenceUnavailable(c_error(&err)));
+            let message = c_error(&err);
+            return Err(if rc == -10 {
+                ZoeError::Cancelled(message)
+            } else {
+                ZoeError::InferenceUnavailable(message)
+            });
         }
 
         let written = (written.max(0) as usize).min(out.len());
@@ -361,6 +431,11 @@ impl InferenceBackend for NativeInferenceBackend {
     }
 
     fn load_model(&mut self, map: &ModelExecutionMap) -> Result<()> {
+        // Release any previously loaded model before mapping a new one. This
+        // guarantees the process never holds two complete model instances at
+        // once (the 6 GB development machine cannot afford the transient peak).
+        self.unload_inner();
+
         if map.storage_shards.len() != 1 {
             self.status =
                 BackendStatus::Error("native backend currently requires a single-file GGUF".into());
@@ -434,6 +509,42 @@ impl InferenceBackend for NativeInferenceBackend {
                 Err(error)
             }
         }
+    }
+
+    fn generate_with_cancel(
+        &mut self,
+        prompt: &str,
+        params: &GenerationParams,
+        cancel: &std::sync::atomic::AtomicI32,
+    ) -> Result<GenerationResult> {
+        let model = self.model.as_ref().ok_or_else(|| {
+            ZoeError::InferenceUnavailable("no model is loaded in the native backend".into())
+        })?;
+        let model = model
+            .lock()
+            .map_err(|_| ZoeError::Validation("native model mutex poisoned".into()))?;
+        match model.generate_with_cancel(prompt, params, Some(cancel)) {
+            Ok(result) => Ok(result),
+            Err(error) => {
+                // A cancelled request is an ordinary request-level outcome,
+                // not a persistent backend failure. Keep the model Ready.
+                if !matches!(error, ZoeError::Cancelled(_)) {
+                    self.status = BackendStatus::Error(error.to_string());
+                }
+                Err(error)
+            }
+        }
+    }
+
+    fn loaded_model_metrics(&self) -> Option<super::backend::LoadedModelMetrics> {
+        let info = self.info.as_ref()?;
+        self.model.as_ref()?;
+        Some(super::backend::LoadedModelMetrics {
+            parameter_count: info.parameter_count,
+            model_size_bytes: info.model_size_bytes,
+            state_size_bytes: info.state_size_bytes,
+            context_length: info.context_length,
+        })
     }
 
     fn unload(&mut self) -> Result<()> {

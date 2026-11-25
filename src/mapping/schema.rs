@@ -63,6 +63,13 @@ pub struct ModelExecutionMap {
     pub context_length: u64,
     pub total_parameters: u64,
     pub total_weight_bytes: u64,
+    /// Byte offset of the tensor-data section within the storage shard(s).
+    ///
+    /// GGUF tensor offsets are relative to this boundary. The compiler
+    /// currently emits a single storage shard, so one map-level offset is
+    /// sufficient; split shards would need a per-shard offset.
+    #[serde(default)]
+    pub data_offset: u64,
     pub storage_shards: Vec<StorageShardInfo>,
     pub tensors: Vec<TensorRecord>,
     pub execution_groups: Vec<ExecutionGroup>,

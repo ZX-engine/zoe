@@ -246,6 +246,7 @@ impl ExecutionMapCompiler {
             context_length: summary.architecture.context_length.unwrap_or(2048),
             total_parameters: summary.unique_parameters,
             total_weight_bytes: summary.total_tensor_bytes,
+            data_offset: summary.data_offset,
             storage_shards: shards,
             tensors: tensor_records,
             execution_groups,

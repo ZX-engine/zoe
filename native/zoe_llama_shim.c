@@ -157,6 +157,22 @@ int32_t zoe_llama_n_ctx(zoe_llama *h) {
     return h == NULL ? 0 : h->n_ctx;
 }
 
+// Report the bytes llama.cpp actually allocated for the mapped model and for
+// the context state (KV cache + recurrent state). These are native values, not
+// estimates derived from the GGUF metadata.
+int32_t zoe_llama_sizes(zoe_llama *h, uint64_t *model_size, uint64_t *state_size) {
+    if (h == NULL || h->model == NULL || h->ctx == NULL) {
+        return -1;
+    }
+    if (model_size != NULL) {
+        *model_size = llama_model_size(h->model);
+    }
+    if (state_size != NULL) {
+        *state_size = (uint64_t)llama_state_get_size(h->ctx);
+    }
+    return 0;
+}
+
 // Format a multi-message chat prompt using the model template.
 // `roles` and `contents` are arrays of `n_msg` NUL-terminated strings.
 // Returns the number of bytes written (excluding the NUL), or a negative value.
@@ -238,12 +254,17 @@ static int32_t zoe_tokenize(const struct llama_vocab *vocab, const char *text,
 }
 
 // Generate a completion. The output is always produced by the native sampler.
-// Returns 0 on success, negative on failure.
-int32_t zoe_llama_generate(zoe_llama *h, const char *prompt, int32_t max_tokens,
-                           float temperature, int32_t top_k, float top_p,
-                           uint32_t seed, char *out, int32_t out_len,
-                           int32_t *out_written, int32_t *prompt_tokens,
-                           int32_t *generated_tokens, char *err, int32_t err_len) {
+// Returns 0 on success, 1 when the output buffer filled, negative on failure.
+//
+// `cancel` may be NULL. When non-NULL, generation stops cooperatively as soon
+// as the pointed-to value becomes non-zero. The caller owns the flag; this
+// function only reads it.
+static int32_t zoe_llama_generate_internal(zoe_llama *h, const char *prompt, int32_t max_tokens,
+                                           float temperature, int32_t top_k, float top_p,
+                                           uint32_t seed, const int32_t *cancel, char *out,
+                                           int32_t out_len, int32_t *out_written,
+                                           int32_t *prompt_tokens, int32_t *generated_tokens,
+                                           char *err, int32_t err_len) {
     if (h == NULL || h->ctx == NULL || h->vocab == NULL || prompt == NULL ||
         out == NULL || out_len <= 0 || max_tokens < 0) {
         zoe_set_error(err, err_len, "invalid generation arguments");
@@ -258,6 +279,18 @@ int32_t zoe_llama_generate(zoe_llama *h, const char *prompt, int32_t max_tokens,
     if (generated_tokens != NULL) {
         *generated_tokens = 0;
     }
+
+    // Each request is an independent conversation. Reset the sequence metadata
+    // so llama.cpp assigns positions starting at 0 instead of appending to the
+    // previous request's context. The data buffers do not need clearing: cells
+    // that are not part of the new sequence are never attended to, and every
+    // cell used by the new sequence is overwritten before it is read.
+    llama_memory_t memory = llama_get_memory(h->ctx);
+    if (memory == NULL) {
+        zoe_set_error(err, err_len, "llama_get_memory returned NULL");
+        return -9;
+    }
+    llama_memory_clear(memory, false);
 
     llama_token *tokens = NULL;
     int32_t n_prompt = zoe_tokenize(h->vocab, prompt, &tokens);
@@ -292,6 +325,11 @@ int32_t zoe_llama_generate(zoe_llama *h, const char *prompt, int32_t max_tokens,
     }
     int32_t offset = 0;
     while (offset < n_prompt) {
+        if (cancel != NULL && *cancel != 0) {
+            free(tokens);
+            zoe_set_error(err, err_len, "generation cancelled");
+            return -10;
+        }
         int32_t chunk = n_prompt - offset;
         if (chunk > n_batch) {
             chunk = n_batch;
@@ -333,6 +371,11 @@ int32_t zoe_llama_generate(zoe_llama *h, const char *prompt, int32_t max_tokens,
     int32_t rc = 0;
 
     for (int32_t i = 0; i < max_tokens; i++) {
+        if (cancel != NULL && *cancel != 0) {
+            rc = -10;
+            break;
+        }
+
         llama_token id = llama_sampler_sample(smpl, h->ctx, -1);
         llama_sampler_accept(smpl, id);
 
@@ -372,8 +415,31 @@ int32_t zoe_llama_generate(zoe_llama *h, const char *prompt, int32_t max_tokens,
     llama_sampler_free(smpl);
 
     if (rc < 0) {
-        zoe_set_error(err, err_len, "generation failed during sampling/decoding");
+        zoe_set_error(err, err_len,
+                      rc == -10 ? "generation cancelled"
+                                : "generation failed during sampling/decoding");
         return rc;
     }
     return rc; // 0 = EOG/max_tokens, 1 = output buffer limit
+}
+
+int32_t zoe_llama_generate(zoe_llama *h, const char *prompt, int32_t max_tokens,
+                           float temperature, int32_t top_k, float top_p,
+                           uint32_t seed, char *out, int32_t out_len,
+                           int32_t *out_written, int32_t *prompt_tokens,
+                           int32_t *generated_tokens, char *err, int32_t err_len) {
+    return zoe_llama_generate_internal(h, prompt, max_tokens, temperature, top_k, top_p,
+                                       seed, NULL, out, out_len, out_written, prompt_tokens,
+                                       generated_tokens, err, err_len);
+}
+
+int32_t zoe_llama_generate_cancelable(zoe_llama *h, const char *prompt, int32_t max_tokens,
+                                      float temperature, int32_t top_k, float top_p,
+                                      uint32_t seed, const int32_t *cancel, char *out,
+                                      int32_t out_len, int32_t *out_written,
+                                      int32_t *prompt_tokens, int32_t *generated_tokens,
+                                      char *err, int32_t err_len) {
+    return zoe_llama_generate_internal(h, prompt, max_tokens, temperature, top_k, top_p,
+                                       seed, cancel, out, out_len, out_written, prompt_tokens,
+                                       generated_tokens, err, err_len);
 }
