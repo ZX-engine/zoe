@@ -175,6 +175,7 @@ impl AdminUiController {
         controller.update_runtime_properties();
         controller.update_settings_properties();
         controller.apply_backend_status();
+        controller.window.set_aurora_phase(0.0);
 
         Ok(controller)
     }
@@ -586,12 +587,15 @@ impl AdminUiController {
         let weak = self.window.as_weak();
         let state = self.state.clone();
         let handle = self.handle.clone();
+        let phase = std::cell::Cell::new(0.0f32);
 
         // 1000ms periodic refresh timer
         timer.start(
             slint::TimerMode::Repeated,
             std::time::Duration::from_millis(1000),
             move || {
+                let new_phase = (phase.get() + 0.02).fract();
+                phase.set(new_phase);
                 let st = state.clone();
                 let weak_win = weak.clone();
                 handle.spawn(async move {
@@ -606,6 +610,7 @@ impl AdminUiController {
                         .unwrap_or_else(|| "No model is loaded.".to_string());
                     let stats = st.backend.streaming_stats();
                     let _ = weak_win.upgrade_in_event_loop(move |ui| {
+                        ui.set_aurora_phase(new_phase);
                         let mem = &hw.memory;
                         ui.set_ram_total(SharedString::from(mem.display_total()));
                         ui.set_ram_available(SharedString::from(mem.display_available()));

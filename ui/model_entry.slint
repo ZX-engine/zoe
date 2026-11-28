@@ -1,0 +1,29 @@
+// ZOE — model entry shown in the Models screen.
+//
+// The registry owns the truth; this struct is a formatted snapshot of one
+// registered model at the moment the list was published.
+
+export struct ModelEntry {
+    id: string,
+    name: string,
+    architecture: string,
+    /// Human readable parameter count, for example "630.2M".
+    parameters: string,
+    /// Human readable file size, for example "468.6 MiB".
+    size: string,
+    /// Trained context length of the model.
+    context: string,
+    quantization: string,
+    path: string,
+    created: string,
+    /// One of: imported | ready | loading | failed | unavailable
+    state: string,
+    /// Matching status tone: neutral | success | warning | danger | info
+    state_tone: string,
+    /// True when this model is the registry's active selection.
+    active: bool,
+    /// True when this model is the one currently held by the backend.
+    loaded: bool,
+    /// True when the model has a persisted execution map and can be loaded.
+    loadable: bool,
+}

@@ -1,0 +1,152 @@
+// ZOE — Aurora Glass design tokens.
+//
+// Single source of truth for the colour system, typography scale, spacing
+// scale and corner radii. Every user-facing surface in the application reads
+// its colours from here so the palette can never drift between screens.
+//
+// The `global` root makes these properties a process-wide singleton: any
+// component can read `Tokens.accent` without the value being threaded through
+// the element tree.
+//
+// Colour convention
+//   * `#RRGGBB`   opaque colour
+//   * `#RRGGBBAA` colour with an alpha channel (used for glass surfaces)
+
+export global Tokens {
+    // ------------------------------------------------------------------
+    // Backgrounds
+    // ------------------------------------------------------------------
+    /// Deepest background layer; the base of the aurora gradient.
+    out property <color> bg_deep: #080D20;
+    /// Slightly lifted background used behind the aurora blobs.
+    out property <color> bg_deep_alt: #0B1129;
+    /// Indigo structural tone, used for large panels and the nav rail.
+    out property <color> bg_indigo: #23265A;
+
+    // ------------------------------------------------------------------
+    // Glass surfaces
+    // ------------------------------------------------------------------
+    /// Primary glass panel fill. Semi-transparent so the aurora shows through.
+    out property <color> glass: #101A38D9;
+    /// Raised glass fill, used for controls that sit on top of a panel.
+    out property <color> glass_raised: #16224AEB;
+    /// Sunken glass fill, used for input fields and read-only code blocks.
+    out property <color> glass_sunken: #0A1226BF;
+    /// Very subtle 1px edge that separates a panel from the background.
+    out property <color> glass_edge: #FFFFFF14;
+    /// Stronger edge, used for focused and selected states only.
+    out property <color> glass_edge_strong: #528CFF66;
+    /// Top-edge sheen that makes a panel read as a lit glass surface.
+    out property <color> glass_sheen: #FFFFFF1F;
+    /// Dim layer behind modal dialogs.
+    out property <color> scrim: #04070FCC;
+
+    // ------------------------------------------------------------------
+    // Accents
+    // ------------------------------------------------------------------
+    /// Primary accent: electric blue.
+    out property <color> accent: #387BFF;
+    /// Softened accent used for large fills and gradients.
+    out property <color> accent_soft: #528CFF;
+    /// Premium violet, the second half of the identity.
+    out property <color> violet: #8B5CF6;
+    /// Soft purple used for tints and secondary highlights.
+    out property <color> violet_soft: #A78BFA;
+    /// Blended blue-violet used for gradient midpoints.
+    out property <color> accent_mix: #6A6BF0;
+
+    // ------------------------------------------------------------------
+    // Text
+    // ------------------------------------------------------------------
+    out property <color> text_primary: #EEF2FB;
+    out property <color> text_secondary: #A6B0CE;
+    out property <color> text_muted: #6E7899;
+    out property <color> text_faint: #4A5372;
+    /// Text placed on a saturated accent fill.
+    out property <color> text_on_accent: #FFFFFF;
+    /// Monospace surface used for URLs, paths and code samples.
+    out property <color> text_code: #9FD0FF;
+
+    // ------------------------------------------------------------------
+    // Semantic states (restrained, never decorative)
+    // ------------------------------------------------------------------
+    out property <color> success: #46C08B;
+    out property <color> success_soft: #46C08B22;
+    out property <color> warning: #E3A94F;
+    out property <color> warning_soft: #E3A94F22;
+    out property <color> danger: #E4636B;
+    out property <color> danger_soft: #E4636B22;
+    out property <color> info: #6FA8FF;
+    out property <color> info_soft: #6FA8FF22;
+    /// Neutral state, used for "unloaded", "idle" and "unavailable".
+    out property <color> neutral: #6E7899;
+    out property <color> neutral_soft: #6E789922;
+
+    // ------------------------------------------------------------------
+    // Typography
+    // ------------------------------------------------------------------
+    /// Latin typeface; Segoe UI Variable ships with Windows 10 and 11.
+    out property <string> font_latin: "Segoe UI";
+    /// Arabic typeface; Dubai ships with Windows 10 and renders Modern
+    /// Standard Arabic cleanly at UI sizes.
+    out property <string> font_arabic: "Dubai";
+    /// Fallback that covers both scripts on every supported Windows release.
+    out property <string> font_fallback: "Tahoma";
+    /// Monospace typeface for paths, URLs and JSON samples.
+    out property <string> font_mono: "Consolas";
+
+    out property <length> fs_display: 26px;
+    out property <length> fs_title: 19px;
+    out property <length> fs_heading: 15px;
+    out property <length> fs_body: 13px;
+    out property <length> fs_small: 11.5px;
+    out property <length> fs_micro: 10px;
+
+    out property <int> weight_regular: 400;
+    out property <int> weight_medium: 500;
+    out property <int> weight_semibold: 600;
+    out property <int> weight_bold: 700;
+
+    /// Slightly tightened tracking for headings; the Latin face renders
+    /// better with a small negative value at display sizes.
+    out property <length> track_display: -0.4px;
+    /// Slightly opened tracking for small caps-style labels.
+    out property <length> track_label: 0.6px;
+
+    // ------------------------------------------------------------------
+    // Spacing scale
+    // ------------------------------------------------------------------
+    out property <length> sp_xs: 4px;
+    out property <length> sp_sm: 8px;
+    out property <length> sp_md: 12px;
+    out property <length> sp_lg: 16px;
+    out property <length> sp_xl: 22px;
+    out property <length> sp_xxl: 30px;
+
+    // ------------------------------------------------------------------
+    // Corner radii
+    // ------------------------------------------------------------------
+    out property <length> r_xs: 6px;
+    out property <length> r_sm: 9px;
+    out property <length> r_md: 13px;
+    out property <length> r_lg: 18px;
+    out property <length> r_xl: 24px;
+    out property <length> r_pill: 999px;
+
+    // ------------------------------------------------------------------
+    // Motion
+    // ------------------------------------------------------------------
+    out property <duration> dur_fast: 120ms;
+    out property <duration> dur_base: 200ms;
+    out property <duration> dur_slow: 340ms;
+
+    // ------------------------------------------------------------------
+    // Layout constants
+    // ------------------------------------------------------------------
+    /// Width of the navigation rail when collapsed to icons only.
+    out property <length> rail_collapsed: 74px;
+    /// Width of the navigation rail when the labels are shown.
+    out property <length> rail_expanded: 218px;
+    /// Height of the top command bar.
+    out property <length> topbar: 62px;
+}

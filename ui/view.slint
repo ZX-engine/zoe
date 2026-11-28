@@ -1,0 +1,132 @@
+// ZOE — runtime view.
+//
+// A single formatted snapshot of everything the runtime knows at one point in
+// time. The controller rebuilds this struct whenever telemetry is sampled and
+// publishes it to the window in one assignment, so every screen shows values
+// from the same observation and the UI never renders a half-updated state.
+//
+// Every value in here is produced from a real measurement, a real persisted
+// setting or a real runtime state. Nothing is synthesised for display.
+
+export struct RuntimeView {
+    // -- Runtime ---------------------------------------------------------
+    runtime_state: string,
+    runtime_tone: string,
+    instance_id: string,
+    uptime: string,
+    backend_name: string,
+    backend_status: string,
+    backend_tone: string,
+    execution_mode: string,
+    execution_note: string,
+    pid: string,
+
+    // -- Model -----------------------------------------------------------
+    model_count: int,
+    active_model: string,
+    loaded_model: string,
+    loaded_parameters: string,
+    loaded_size: string,
+    loaded_context: string,
+    loaded_state: string,
+    loaded_tone: string,
+
+    // -- API -------------------------------------------------------------
+    api_state: string,
+    api_tone: string,
+    api_base_url: string,
+    api_host: string,
+    api_port: string,
+    api_model_id: string,
+    api_health: string,
+    api_health_tone: string,
+    api_probe: string,
+    api_probe_tone: string,
+
+    // -- Hardware --------------------------------------------------------
+    cpu_model: string,
+    cpu_cores: string,
+    cpu_features: string,
+    ram_total: string,
+    ram_available: string,
+    ram_used: string,
+    ram_load: float,
+    ram_load_text: string,
+    disk_total: string,
+    disk_free: string,
+    storage_media: string,
+    storage_device: string,
+    temperature: string,
+
+    // -- Memory ----------------------------------------------------------
+    memory_pressure: string,
+    memory_pressure_tone: string,
+    budget_weight: string,
+    budget_kv: string,
+    budget_prefetch: string,
+    budget_scratch: string,
+    budget_safety: string,
+    budget_commit: string,
+    working_set: string,
+    private_usage: string,
+    read_bytes: string,
+    write_bytes: string,
+    page_faults: string,
+    commit_used: string,
+    commit_limit: string,
+
+    // -- ZOE-managed streaming counters ----------------------------------
+    stream_groups: string,
+    stream_cache: string,
+    stream_bytes: string,
+    stream_read_time: string,
+    stream_resident: string,
+    stream_budget: string,
+    stream_tokens: string,
+    stream_errors: string,
+    stream_context: string,
+    stream_layers: string,
+    stream_cancellations: string,
+    stream_architecture: string,
+    stream_threads: string,
+
+    // -- Process metrics -------------------------------------------------
+    requests_total: string,
+    errors_total: string,
+    prompt_tokens: string,
+    generated_tokens: string,
+    loads_total: string,
+    unloads_total: string,
+    rejected_total: string,
+    cancelled_total: string,
+    tokens_per_second: string,
+    last_latency: string,
+
+    // -- AI test ----------------------------------------------------------
+    ai_state: string,
+    ai_state_tone: string,
+    ai_response: string,
+    ai_elapsed: string,
+    ai_tokens: string,
+    ai_prompt_tokens: string,
+    ai_error: string,
+
+    // -- Persisted settings ----------------------------------------------
+    settings_path: string,
+    settings_mode: string,
+    settings_context: string,
+    settings_resident_mib: string,
+    settings_kv_mib: string,
+    settings_threads: string,
+    settings_pin_head: bool,
+    settings_allow_fallback: bool,
+    settings_message: string,
+    settings_message_tone: string,
+    settings_requires_unload: bool,
+
+    // -- Preferences ------------------------------------------------------
+    language: string,
+    motion: string,
+    appearance: string,
+    aurora_intensity: float,
+}

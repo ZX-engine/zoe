@@ -1,0 +1,114 @@
+// ZOE — icon set.
+//
+// Every glyph is a 24x24 line drawing so the icons stay optically consistent
+// at every size and inherit the current accent colour. `Path` scales the
+// 24-unit design grid into the requested box; `stroke-width` stays in logical
+// pixels so the line weight does not change with the icon size.
+
+import { Tokens } from "theme.slint";
+
+export component Icon inherits Path {
+    /// One of the names listed in `icon-commands`.
+    in property <string> name: "";
+    in property <color> color: Tokens.text_secondary;
+    in property <length> size: 20px;
+    /// Line weight. Thinner reads as refined, heavier reads as dense.
+    in property <length> weight: 1.7px;
+
+    width: size;
+    height: size;
+    fill: transparent;
+    stroke: color;
+    stroke-width: weight;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+    commands: root.icon-commands();
+
+    function icon-commands() -> string {
+        if (root.name == "overview") {
+            return "M4 4h16v16H4zM4 12h16M12 4v16";
+        }
+        if (root.name == "models") {
+            return "M12 3 3 7.5l9 4.5 9-4.5L12 3zM3 12l9 4.5 9-4.5M3 16.5 12 21l9-4.5";
+        }
+        if (root.name == "ai-test") {
+            return "M4 5h16v11H9l-5 4V5zM12 7.6l1.1 2.2 2.4.4-1.8 1.7.4 2.4-2.1-1.1-2.1 1.1.4-2.4-1.8-1.7 2.4-.4L12 7.6z";
+        }
+        if (root.name == "performance") {
+            return "M3 12h4l3-7 4 14 3-7h4";
+        }
+        if (root.name == "memory") {
+            return "M6 6h12v12H6zM9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3";
+        }
+        if (root.name == "api") {
+            return "M9 3v6M15 3v6M6 9h12v3a6 6 0 0 1-12 0V9z";
+        }
+        if (root.name == "settings") {
+            return "M4 8h16M4 16h16M9 6.5v3M15 14.5v3";
+        }
+        if (root.name == "refresh") {
+            return "M20.5 12a8.5 8.5 0 1 1-2.6-6.1M20.5 4v4.5H16";
+        }
+        if (root.name == "play") {
+            return "M8 5.5 19 12 8 18.5V5.5z";
+        }
+        if (root.name == "stop") {
+            return "M6.5 6.5h11v11h-11z";
+        }
+        if (root.name == "copy") {
+            return "M9 9h10.5v10.5H9zM4.5 15V4.5H15";
+        }
+        if (root.name == "trash") {
+            return "M4 7h16M9.5 7V4h5v3M6.5 7l1 13h9l1-13M10.5 11v5M13.5 11v5";
+        }
+        if (root.name == "plus") {
+            return "M12 5v14M5 12h14";
+        }
+        if (root.name == "check") {
+            return "M4.5 12.5 9.5 17.5 19.5 6.5";
+        }
+        if (root.name == "close") {
+            return "M6 6l12 12M18 6 6 18";
+        }
+        if (root.name == "chevron-right") {
+            return "M9.5 5.5 16 12l-6.5 6.5";
+        }
+        if (root.name == "chevron-down") {
+            return "M5.5 9.5 12 16l6.5-6.5";
+        }
+        if (root.name == "import") {
+            return "M12 15.5V4M7.5 8.5 12 4l4.5 4.5M4 20h16";
+        }
+        if (root.name == "warning") {
+            return "M12 4 2.5 20h19L12 4zM12 10v4.5M12 17.5v.01";
+        }
+        if (root.name == "info") {
+            return "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 11v6M12 7.8v.01";
+        }
+        if (root.name == "clock") {
+            return "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 7v5.2l3.2 2";
+        }
+        if (root.name == "server") {
+            return "M4 4.5h16v6H4zM4 13.5h16v6H4zM7.5 7.5v.01M7.5 16.5v.01";
+        }
+        if (root.name == "language") {
+            return "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M3 12h18M12 3c-2.6 3-2.6 15 0 18M12 3c2.6 3 2.6 15 0 18";
+        }
+        if (root.name == "disk") {
+            return "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8M12 12v.01";
+        }
+        if (root.name == "gauge") {
+            return "M4 18a8 8 0 1 1 16 0M12 18l4.5-5.5";
+        }
+        if (root.name == "arrow-right") {
+            return "M4.5 12h15M13.5 6l6 6-6 6";
+        }
+        if (root.name == "unlock") {
+            return "M6 11h12v9.5H6zM9 11V8a3 3 0 0 1 6 0v3";
+        }
+        if (root.name == "eye") {
+            return "M2.5 12S6 6 12 6s9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5";
+        }
+        return "";
+    }
+}
