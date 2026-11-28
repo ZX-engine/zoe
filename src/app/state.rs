@@ -3,6 +3,7 @@ use crate::hardware::HardwareSnapshot;
 use crate::inference::BackendLifecycle;
 use crate::mapping::ModelExecutionMap;
 use crate::memory::{MemoryBudget, MemoryTelemetryService, RuntimeMemorySnapshot};
+use crate::hf::HfDownloader;
 use crate::model::ModelRegistry;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -25,6 +26,7 @@ pub struct AppState {
     pub memory_budget: Arc<RwLock<MemoryBudget>>,
     pub memory: Arc<MemoryTelemetryService>,
     pub metrics: Arc<crate::app::RuntimeMetrics>,
+    pub hf: Arc<HfDownloader>,
     pub server_address: String,
     /// Stable identity for this process instance. Used by the soak harness to
     /// distinguish a restart from a long-running process.
@@ -71,6 +73,7 @@ impl AppState {
             memory_budget: Arc::new(RwLock::new(static_budget)),
             memory,
             metrics: Arc::new(crate::app::RuntimeMetrics::new()),
+            hf: Arc::new(HfDownloader::new()),
             server_address,
             instance_id: format!("{}-{}", std::process::id(), now_epoch_ms()),
             context_override,

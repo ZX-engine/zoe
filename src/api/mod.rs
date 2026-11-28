@@ -1,4 +1,5 @@
 pub mod errors;
+pub mod hf_handlers;
 pub mod models;
 pub mod routes;
 pub mod server;

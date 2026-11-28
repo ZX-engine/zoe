@@ -29,6 +29,9 @@ pub enum ZoeError {
     #[error("Operation cancelled: {0}")]
     Cancelled(String),
 
+    #[error("Network error: {0}")]
+    Network(String),
+
     #[error("Model not found in registry: {0}")]
     ModelNotFound(String),
 

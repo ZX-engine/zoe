@@ -3,6 +3,7 @@ pub mod app;
 pub mod architecture;
 pub mod core;
 pub mod formats;
+pub mod hf;
 pub mod hardware;
 pub mod inference;
 pub mod kv_cache;

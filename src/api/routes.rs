@@ -12,6 +12,10 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::Arc;
 
 use super::errors::OpenAiErrorResponse;
+use super::hf_handlers::{
+    hf_cancel_handler, hf_download_handler, hf_downloads_handler, hf_model_handler, hf_pause_handler,
+    hf_resume_handler, hf_search_handler,
+};
 use super::models::{ModelListResponse, ModelObject};
 use crate::app::{AppState, RuntimeSettings};
 use crate::core::types::ModelId;
@@ -156,6 +160,13 @@ pub fn create_router(state: AppState) -> Router {
         )
         .route("/api/models/import", post(import_model_handler))
         .route("/api/models/{model_id}/load", post(load_model_handler))
+        .route("/api/hf/search", get(hf_search_handler))
+        .route("/api/hf/model", get(hf_model_handler))
+        .route("/api/hf/download", post(hf_download_handler))
+        .route("/api/hf/downloads", get(hf_downloads_handler))
+        .route("/api/hf/downloads/{id}/cancel", post(hf_cancel_handler))
+        .route("/api/hf/downloads/{id}/pause", post(hf_pause_handler))
+        .route("/api/hf/downloads/{id}/resume", post(hf_resume_handler))
         .route("/api/runtime/unload", post(unload_model_handler))
         .route("/api/runtime/shutdown", post(shutdown_handler))
         .with_state(state)
