@@ -5,6 +5,7 @@ fn main() {
 
     println!("cargo:rustc-check-cfg=cfg(zoe_native_available)");
     println!("cargo:rerun-if-changed=native/zoe_llama_shim.c");
+    println!("cargo:rerun-if-changed=native/zoe_stream_shim.c");
     println!("cargo:rerun-if-env-changed=ZOE_LLAMA_DIR");
     println!("cargo:rerun-if-env-changed=ZOE_SKIP_NATIVE");
 
@@ -50,6 +51,7 @@ fn main() {
 
     cc::Build::new()
         .file("native/zoe_llama_shim.c")
+        .file("native/zoe_stream_shim.c")
         .include(&include)
         .include(&ggml_include)
         .warnings(false)

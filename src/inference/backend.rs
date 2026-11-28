@@ -1,6 +1,9 @@
 use crate::core::{Result, ZoeError};
 use crate::mapping::ModelExecutionMap;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+use super::streaming_stats::StreamingTelemetry;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BackendStatus {
@@ -56,6 +59,148 @@ pub struct GenerationResult {
 /// `llama_model_n_params`, `llama_model_size`, `llama_state_get_size`) and are
 /// only present while a model is loaded. They are never synthesized from the
 /// execution map.
+/// Backend implementation selected when a model is loaded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackendMode {
+    /// llama.cpp owns the GGUF and exposes it through its usual mmap mapping.
+    NativeMmap,
+    /// ZOE reads weights into bounded buffers and executes the layers itself.
+    Streaming,
+    /// Use the native backend. Kept explicit so the Phase 3 path remains the
+    /// default.
+    Auto,
+}
+
+impl BackendMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NativeMmap => "native_mmap",
+            Self::Streaming => "streaming",
+            Self::Auto => "auto",
+        }
+    }
+
+    /// Parse the exact wire names accepted by the API and settings file.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "native_mmap" | "native" | "mmap" => Some(Self::NativeMmap),
+            "streaming" | "zoe_managed_streaming" => Some(Self::Streaming),
+            "auto" => Some(Self::Auto),
+            _ => None,
+        }
+    }
+}
+
+/// Actual execution path of the currently loaded model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutionMode {
+    NativeMmap,
+    ZoeManagedStreaming,
+    Unavailable,
+}
+
+impl ExecutionMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::NativeMmap => "Native mmap",
+            Self::ZoeManagedStreaming => "ZOE-managed streaming",
+            Self::Unavailable => "Unavailable",
+        }
+    }
+}
+
+/// Smallest accepted weight budget (1 MiB).
+///
+/// The streaming loader applies the stricter model-specific checks (largest
+/// group must fit, budget must be below the total weight size). This lower
+/// bound only rejects values that cannot describe any real cache.
+pub const MIN_STREAMING_BUDGET_BYTES: u64 = 1024 * 1024;
+/// Largest accepted weight/KV budget (64 GiB).
+pub const MAX_STREAMING_BUDGET_BYTES: u64 = 64 * 1024 * 1024 * 1024;
+/// Smallest context window accepted by either backend.
+pub const MIN_BACKEND_CONTEXT_LENGTH: u32 = 128;
+/// Largest context window accepted by either backend.
+pub const MAX_BACKEND_CONTEXT_LENGTH: u32 = 32_768;
+/// Largest accepted worker-thread count.
+pub const MAX_BACKEND_THREADS: u32 = 256;
+
+/// Mutable backend settings applied at the next model load.
+///
+/// These values are not read by an already loaded model: changing them
+/// requires an unload/reload so the reported mode and memory budgets always
+/// describe the process that is actually running.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BackendRuntimeConfig {
+    pub mode: BackendMode,
+    pub context_length: Option<u32>,
+    pub resident_budget_bytes: u64,
+    pub kv_budget_bytes: u64,
+    pub pin_output_head: bool,
+    /// When streaming is requested explicitly and cannot load, allow the
+    /// native mmap backend to take over. The fallback reason is always
+    /// reported with the active mode; it is never silent.
+    pub allow_fallback: bool,
+    pub threads: Option<u32>,
+}
+
+impl Default for BackendRuntimeConfig {
+    fn default() -> Self {
+        Self {
+            mode: BackendMode::Auto,
+            context_length: None,
+            resident_budget_bytes: 256 * 1024 * 1024,
+            kv_budget_bytes: 128 * 1024 * 1024,
+            pin_output_head: true,
+            allow_fallback: false,
+            threads: None,
+        }
+    }
+}
+
+impl BackendRuntimeConfig {
+    /// Validate settings that are independent of any particular model.
+    ///
+    /// Model-specific limits (largest group, total weight size, KV capacity)
+    /// are enforced by the streaming loader, which has the real GGUF open.
+    pub fn validate(&self) -> Result<()> {
+        if !(MIN_STREAMING_BUDGET_BYTES..=MAX_STREAMING_BUDGET_BYTES)
+            .contains(&self.resident_budget_bytes)
+        {
+            return Err(ZoeError::Validation(format!(
+                "resident budget {} bytes is outside the supported range {MIN_STREAMING_BUDGET_BYTES}..={MAX_STREAMING_BUDGET_BYTES}",
+                self.resident_budget_bytes
+            )));
+        }
+        if !(MIN_STREAMING_BUDGET_BYTES..=MAX_STREAMING_BUDGET_BYTES)
+            .contains(&self.kv_budget_bytes)
+        {
+            return Err(ZoeError::Validation(format!(
+                "KV budget {} bytes is outside the supported range {MIN_STREAMING_BUDGET_BYTES}..={MAX_STREAMING_BUDGET_BYTES}",
+                self.kv_budget_bytes
+            )));
+        }
+        if let Some(context) = self.context_length {
+            if !(MIN_BACKEND_CONTEXT_LENGTH..=MAX_BACKEND_CONTEXT_LENGTH).contains(&context) {
+                return Err(ZoeError::Validation(format!(
+                    "context length {context} is outside the supported range \
+                     {MIN_BACKEND_CONTEXT_LENGTH}..={MAX_BACKEND_CONTEXT_LENGTH}"
+                )));
+            }
+        }
+        if let Some(threads) = self.threads {
+            if threads == 0 || threads > MAX_BACKEND_THREADS {
+                return Err(ZoeError::Validation(format!(
+                    "thread count {threads} is outside the supported range 1..={MAX_BACKEND_THREADS}"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LoadedModelMetrics {
     pub parameter_count: u64,
@@ -103,6 +248,28 @@ pub trait InferenceBackend: Send + Sync {
         self.generate(prompt, params)
     }
     fn loaded_model_metrics(&self) -> Option<LoadedModelMetrics> {
+        None
+    }
+    /// Actual execution path while a model is loaded.
+    fn execution_mode(&self) -> Option<ExecutionMode> {
+        None
+    }
+    /// Human-readable detail about the active path (for example a fallback
+    /// reason or the effective streaming context).
+    fn execution_note(&self) -> Option<String> {
+        None
+    }
+    /// Live counters for the streaming executor, if it is active.
+    fn streaming_telemetry(&self) -> Option<Arc<StreamingTelemetry>> {
+        None
+    }
+    /// Apply settings that take effect at the next load.
+    fn set_runtime_config(&mut self, _config: BackendRuntimeConfig) -> Result<()> {
+        Err(ZoeError::InferenceUnavailable(
+            "this backend does not accept runtime configuration".into(),
+        ))
+    }
+    fn runtime_config(&self) -> Option<BackendRuntimeConfig> {
         None
     }
     fn unload(&mut self) -> Result<()>;

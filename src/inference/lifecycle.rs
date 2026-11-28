@@ -1,7 +1,8 @@
 use super::backend::{
-    BackendStatus, ChatMessage, GenerationParams, GenerationResult, InferenceBackend,
-    LoadedModelMetrics,
+    BackendRuntimeConfig, BackendStatus, ChatMessage, ExecutionMode, GenerationParams,
+    GenerationResult, InferenceBackend, LoadedModelMetrics,
 };
+use super::streaming_stats::{StreamingStats, StreamingTelemetry};
 use super::unavailable::UnavailableBackend;
 use crate::core::{Result, ZoeError};
 use crate::mapping::ModelExecutionMap;
@@ -25,6 +26,12 @@ pub struct BackendLifecycle {
     /// while a generation holds the backend lock, so metrics are cached on
     /// load and cleared on unload instead of requiring the same mutex.
     cached_metrics: Arc<Mutex<Option<LoadedModelMetrics>>>,
+    /// Mode, note and streaming counters cached at load so status endpoints
+    /// never block on an in-flight generation.
+    cached_mode: Arc<Mutex<Option<ExecutionMode>>>,
+    cached_note: Arc<Mutex<Option<String>>>,
+    cached_telemetry: Arc<Mutex<Option<Arc<StreamingTelemetry>>>>,
+    cached_config: Arc<Mutex<Option<BackendRuntimeConfig>>>,
 }
 
 impl Default for BackendLifecycle {
@@ -43,6 +50,10 @@ impl BackendLifecycle {
             backend: Arc::new(Mutex::new(backend)),
             current_generation: Arc::new(Mutex::new(None)),
             cached_metrics: Arc::new(Mutex::new(None)),
+            cached_mode: Arc::new(Mutex::new(None)),
+            cached_note: Arc::new(Mutex::new(None)),
+            cached_telemetry: Arc::new(Mutex::new(None)),
+            cached_config: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -50,9 +61,9 @@ impl BackendLifecycle {
         #[allow(clippy::needless_return)]
         #[cfg(zoe_native_available)]
         {
-            let native: Box<dyn InferenceBackend> =
-                Box::new(super::native::NativeInferenceBackend::new());
-            return Self::with_backend(native);
+            let backend: Box<dyn InferenceBackend> =
+                Box::new(super::selecting::SelectingBackend::new());
+            return Self::with_backend(backend);
         }
 
         #[cfg(not(zoe_native_available))]
@@ -107,6 +118,85 @@ impl BackendLifecycle {
                 .and_then(|metrics| metrics.clone()),
             Err(std::sync::TryLockError::Poisoned(_)) => None,
         }
+    }
+
+    /// Actual execution path reported by the backend.
+    pub fn execution_mode(&self) -> Option<ExecutionMode> {
+        match self.backend.try_lock() {
+            Ok(backend) => backend
+                .execution_mode()
+                .or_else(|| self.cached_mode.lock().ok().and_then(|mode| *mode)),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                self.cached_mode.lock().ok().and_then(|mode| *mode)
+            }
+            Err(std::sync::TryLockError::Poisoned(_)) => None,
+        }
+    }
+
+    /// Detail about the active execution path (streaming context, fallback).
+    pub fn execution_note(&self) -> Option<String> {
+        match self.backend.try_lock() {
+            Ok(backend) => backend
+                .execution_note()
+                .or_else(|| self.cached_note.lock().ok().and_then(|note| note.clone())),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                self.cached_note.lock().ok().and_then(|note| note.clone())
+            }
+            Err(std::sync::TryLockError::Poisoned(_)) => None,
+        }
+    }
+
+    /// Live streaming counters. The returned handle is lock-free, so callers
+    /// can read it while a generation owns the backend mutex.
+    pub fn streaming_telemetry(&self) -> Option<Arc<StreamingTelemetry>> {
+        match self.backend.try_lock() {
+            Ok(backend) => backend.streaming_telemetry().or_else(|| {
+                self.cached_telemetry
+                    .lock()
+                    .ok()
+                    .and_then(|telemetry| telemetry.clone())
+            }),
+            Err(std::sync::TryLockError::WouldBlock) => self
+                .cached_telemetry
+                .lock()
+                .ok()
+                .and_then(|telemetry| telemetry.clone()),
+            Err(std::sync::TryLockError::Poisoned(_)) => None,
+        }
+    }
+
+    pub fn streaming_stats(&self) -> Option<StreamingStats> {
+        self.streaming_telemetry()
+            .map(|telemetry| telemetry.snapshot())
+    }
+
+    /// Settings used by the backend at the last load.
+    pub fn runtime_config(&self) -> Option<BackendRuntimeConfig> {
+        match self.backend.try_lock() {
+            Ok(backend) => backend.runtime_config().or_else(|| {
+                self.cached_config
+                    .lock()
+                    .ok()
+                    .and_then(|config| config.clone())
+            }),
+            Err(std::sync::TryLockError::WouldBlock) => self
+                .cached_config
+                .lock()
+                .ok()
+                .and_then(|config| config.clone()),
+            Err(std::sync::TryLockError::Poisoned(_)) => None,
+        }
+    }
+
+    /// Apply settings for the next load. The backend rejects this while a
+    /// model is loaded so the reported mode always matches the running model.
+    pub fn set_runtime_config(&self, config: BackendRuntimeConfig) -> Result<()> {
+        let mut backend = self.lock()?;
+        backend.set_runtime_config(config.clone())?;
+        if let Ok(mut cached) = self.cached_config.lock() {
+            *cached = Some(config);
+        }
+        Ok(())
     }
 
     /// True when the backend can accept a model load (native backend present)
@@ -195,8 +285,38 @@ impl BackendLifecycle {
         } else {
             None
         };
+        let mode = if result.is_ok() {
+            backend.execution_mode()
+        } else {
+            None
+        };
+        let note = if result.is_ok() {
+            backend.execution_note()
+        } else {
+            None
+        };
+        let telemetry = if result.is_ok() {
+            backend.streaming_telemetry()
+        } else {
+            None
+        };
+        let config = backend.runtime_config();
         if let Ok(mut cached) = self.cached_metrics.lock() {
             *cached = metrics;
+        }
+        if let Ok(mut cached) = self.cached_mode.lock() {
+            *cached = mode;
+        }
+        if let Ok(mut cached) = self.cached_note.lock() {
+            *cached = note;
+        }
+        if let Ok(mut cached) = self.cached_telemetry.lock() {
+            *cached = telemetry;
+        }
+        if let Some(config) = config {
+            if let Ok(mut cached) = self.cached_config.lock() {
+                *cached = Some(config);
+            }
         }
         result
     }
@@ -265,6 +385,15 @@ impl BackendLifecycle {
         let mut backend = self.lock()?;
         let result = backend.unload();
         if let Ok(mut cached) = self.cached_metrics.lock() {
+            *cached = None;
+        }
+        if let Ok(mut cached) = self.cached_mode.lock() {
+            *cached = None;
+        }
+        if let Ok(mut cached) = self.cached_note.lock() {
+            *cached = None;
+        }
+        if let Ok(mut cached) = self.cached_telemetry.lock() {
             *cached = None;
         }
         result

@@ -43,6 +43,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let state =
         AppState::new_with_context_override(registry, server_addr.to_string(), context_override);
 
+    // 5b. Apply persisted backend settings before any model can be loaded.
+    //     Settings are validated on read; an invalid document falls back to
+    //     defaults with a logged warning instead of preventing startup.
+    match state.apply_persisted_settings() {
+        Ok(settings) => tracing::info!(
+            "Backend settings: mode={:?}, context={:?}, resident_budget={} bytes, \
+             kv_budget={} bytes, pin_output_head={}, allow_fallback={}, threads={:?}",
+            settings.backend.mode,
+            settings.backend.context_length,
+            settings.backend.resident_budget_bytes,
+            settings.backend.kv_budget_bytes,
+            settings.backend.pin_output_head,
+            settings.backend.allow_fallback,
+            settings.backend.threads,
+        ),
+        Err(error) => {
+            tracing::warn!("Persisted backend settings could not be applied at startup: {error}")
+        }
+    }
+
     // 6. Setup graceful shutdown channel owned by AppState
     let shutdown_rx = state.shutdown_receiver();
     let wait_shutdown_rx = shutdown_rx.clone();

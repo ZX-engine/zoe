@@ -547,6 +547,25 @@ impl InferenceBackend for NativeInferenceBackend {
         })
     }
 
+    fn execution_mode(&self) -> Option<super::backend::ExecutionMode> {
+        if self.model.is_some() {
+            Some(super::backend::ExecutionMode::NativeMmap)
+        } else {
+            None
+        }
+    }
+
+    fn execution_note(&self) -> Option<String> {
+        let info = self.info.as_ref()?;
+        self.model.as_ref()?;
+        Some(format!(
+            "llama.cpp mmap with use_mmap=true; context {}; KV {:.1} MiB (llama.cpp owned); \
+             ZOE weight-streaming buffers are not used",
+            info.context_length,
+            info.state_size_bytes as f64 / (1024.0 * 1024.0)
+        ))
+    }
+
     fn unload(&mut self) -> Result<()> {
         self.unload_inner();
         Ok(())

@@ -1,11 +1,19 @@
 use axum::body::Body;
+use axum::extract::connect_info::ConnectInfo;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt; // for collect
+use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::Arc;
 use tower::ServiceExt; // for oneshot
 use zoe::api::create_router;
-use zoe::app::AppState;
-use zoe::inference::BackendStatus;
+use zoe::app::{AppState, RuntimeSettings};
+use zoe::core::ZoeError;
+use zoe::inference::{
+    BackendLifecycle, BackendRuntimeConfig, BackendStatus, ExecutionMode, InferenceBackend,
+    LoadedModelMetrics,
+};
+use zoe::mapping::ModelExecutionMap;
 use zoe::model::ModelRegistry;
 
 fn test_state(name: &str) -> AppState {
@@ -418,4 +426,337 @@ fn test_p3_05_cancelled_error_mapping() {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(response.error.code.as_deref(), Some("inference_cancelled"));
     assert_eq!(response.error.r#type, "server_error");
+}
+
+// ---------------------------------------------------------------------------
+// P4: execution mode, settings, static test page, admin protection
+// ---------------------------------------------------------------------------
+
+/// Deterministic backend used to exercise settings without touching native
+/// libraries. It reports Ready only when constructed as loaded.
+struct ApiTestBackend {
+    status: BackendStatus,
+    config: BackendRuntimeConfig,
+}
+
+impl ApiTestBackend {
+    fn unloaded() -> Self {
+        Self {
+            status: BackendStatus::Unloaded,
+            config: BackendRuntimeConfig::default(),
+        }
+    }
+
+    fn ready() -> Self {
+        Self {
+            status: BackendStatus::Ready,
+            config: BackendRuntimeConfig::default(),
+        }
+    }
+}
+
+impl InferenceBackend for ApiTestBackend {
+    fn name(&self) -> &str {
+        "api_test_backend"
+    }
+
+    fn status(&self) -> BackendStatus {
+        self.status.clone()
+    }
+
+    fn load_model(&mut self, _map: &ModelExecutionMap) -> zoe::core::Result<()> {
+        self.status = BackendStatus::Ready;
+        Ok(())
+    }
+
+    fn forward_step(&mut self, _token: u32) -> zoe::core::Result<Vec<f32>> {
+        Err(ZoeError::InferenceUnavailable(
+            "api test backend does not implement logits".into(),
+        ))
+    }
+
+    fn execution_mode(&self) -> Option<ExecutionMode> {
+        match self.status {
+            BackendStatus::Ready | BackendStatus::Busy => Some(ExecutionMode::NativeMmap),
+            _ => None,
+        }
+    }
+
+    fn execution_note(&self) -> Option<String> {
+        self.execution_mode()
+            .map(|_| "api test backend owns the GGUF through mmap".to_string())
+    }
+
+    fn loaded_model_metrics(&self) -> Option<LoadedModelMetrics> {
+        self.execution_mode().map(|_| LoadedModelMetrics {
+            parameter_count: 42,
+            model_size_bytes: 1024,
+            state_size_bytes: 7,
+            context_length: 2048,
+        })
+    }
+
+    fn set_runtime_config(&mut self, config: BackendRuntimeConfig) -> zoe::core::Result<()> {
+        if self.execution_mode().is_some() {
+            return Err(ZoeError::Validation(
+                "unload the model before changing backend settings".into(),
+            ));
+        }
+        config.validate()?;
+        self.config = config;
+        Ok(())
+    }
+
+    fn runtime_config(&self) -> Option<BackendRuntimeConfig> {
+        Some(self.config.clone())
+    }
+
+    fn unload(&mut self) -> zoe::core::Result<()> {
+        self.status = BackendStatus::Unloaded;
+        Ok(())
+    }
+}
+
+fn state_with_backend(name: &str, backend: ApiTestBackend) -> AppState {
+    let mut state = test_state(name);
+    state.backend = Arc::new(BackendLifecycle::with_backend(Box::new(backend)));
+    state
+}
+
+fn scratch_settings_path(name: &str) -> PathBuf {
+    let dir = PathBuf::from("target").join("p4-api-tests").join(format!(
+        "{}-{}",
+        name,
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("scratch directory");
+    dir.join("runtime-settings.json")
+}
+
+/// Status must expose the real execution path and streaming counters, with
+/// explicit nulls when no model is loaded. It must never claim mmap or
+/// streaming for an inactive backend.
+#[tokio::test]
+async fn test_p4_status_reports_execution_mode_and_streaming_fields() {
+    let app = create_router(test_state("test_p4_status_fields.json"));
+    let (status, json) = get_json(app, "/api/status").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["execution_mode"], serde_json::Value::Null);
+    assert_eq!(json["execution_mode_label"], "Unavailable");
+    assert_eq!(json["streaming"], serde_json::Value::Null);
+    assert!(json["runtime_config"].is_object());
+    assert_eq!(json["runtime_config"]["mode"], "auto");
+    assert!(json["backend_available"].is_boolean());
+}
+
+#[tokio::test]
+async fn test_p4_status_reports_active_mode_from_backend() {
+    let state = state_with_backend("test_p4_status_loaded.json", ApiTestBackend::ready());
+    let app = create_router(state);
+    let (status, json) = get_json(app, "/api/status").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["execution_mode"], "native_mmap");
+    assert_eq!(json["execution_mode_label"], "Native mmap");
+    assert_eq!(json["model_loaded"], true);
+    assert_eq!(json["streaming"], serde_json::Value::Null);
+}
+
+#[tokio::test]
+async fn test_p4_settings_round_trip_through_api_and_disk() {
+    let path = scratch_settings_path("settings-round-trip");
+    let state = state_with_backend(
+        "test_p4_settings_round_trip.json",
+        ApiTestBackend::unloaded(),
+    )
+    .with_settings_path(path.clone());
+    let app = create_router(state.clone());
+
+    let (status, json) = get_json(app.clone(), "/api/settings").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["backend"]["mode"], "auto");
+    assert_eq!(json["requires_unload"], false);
+
+    let payload = serde_json::json!({
+        "mode": "streaming",
+        "context_length": 1024,
+        "resident_budget_bytes": 201_326_592u64,
+        "kv_budget_bytes": 134_217_728u64,
+        "pin_output_head": true,
+        "allow_fallback": false,
+        "threads": 2
+    });
+    let (status, json) = post_json(
+        app.clone(),
+        "/api/settings",
+        &serde_json::to_string(&payload).unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "unexpected response: {json}");
+    assert_eq!(json["success"], true);
+    assert_eq!(json["backend"]["mode"], "streaming");
+
+    let saved = RuntimeSettings::load(&path).expect("settings file must be readable");
+    assert_eq!(saved.backend.mode, zoe::inference::BackendMode::Streaming);
+    assert_eq!(saved.backend.context_length, Some(1024));
+    assert_eq!(saved.backend.resident_budget_bytes, 201_326_592);
+    assert_eq!(saved.backend.threads, Some(2));
+
+    // A fresh state pointed at the same file applies the persisted values.
+    let reloaded = state_with_backend("test_p4_settings_reload.json", ApiTestBackend::unloaded())
+        .with_settings_path(path.clone());
+    let applied = reloaded
+        .apply_persisted_settings()
+        .expect("persisted settings must apply before load");
+    assert_eq!(applied, saved);
+    assert_eq!(
+        reloaded.backend.runtime_config().expect("config").mode,
+        zoe::inference::BackendMode::Streaming
+    );
+
+    std::fs::remove_dir_all(path.parent().expect("settings parent")).expect("scratch cleanup");
+}
+
+#[tokio::test]
+async fn test_p4_settings_reject_invalid_values_and_loaded_changes() {
+    let path = scratch_settings_path("settings-reject");
+    let state = state_with_backend("test_p4_settings_invalid.json", ApiTestBackend::unloaded())
+        .with_settings_path(path.clone());
+    let app = create_router(state);
+
+    let (status, json) = post_json(
+        app.clone(),
+        "/api/settings",
+        r#"{"mode":"streaming","resident_budget_bytes":0}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(json["error"]["code"], "bad_request");
+    assert!(json["error"]["message"]
+        .as_str()
+        .unwrap_or("")
+        .contains("resident budget"));
+
+    let (status, json) = post_json(app, "/api/settings", r#"{"mode":"turbo"}"#).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(json["error"]["code"], "bad_request");
+
+    // While a model is loaded the change is refused with a specific code; the
+    // reported mode must continue to describe the running process.
+    let loaded = state_with_backend("test_p4_settings_loaded.json", ApiTestBackend::ready())
+        .with_settings_path(path.clone());
+    let app = create_router(loaded);
+    let (status, json) = post_json(
+        app,
+        "/api/settings",
+        r#"{"mode":"streaming","context_length":1024}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(json["error"]["code"], "settings_require_unload");
+
+    let _ = std::fs::remove_dir_all(path.parent().expect("settings parent"));
+}
+
+#[tokio::test]
+async fn test_p4_admin_routes_reject_non_loopback_peers() {
+    let app = create_router(test_state("test_p4_admin_guard.json"));
+
+    let mut remote = Request::builder()
+        .method("POST")
+        .uri("/api/runtime/unload")
+        .body(Body::empty())
+        .unwrap();
+    remote
+        .extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from(([192, 168, 1, 5], 4444))));
+    let response = app.clone().oneshot(remote).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(json["error"]["code"], "admin_forbidden");
+
+    let mut loopback = Request::builder()
+        .method("POST")
+        .uri("/api/runtime/unload")
+        .body(Body::empty())
+        .unwrap();
+    loopback
+        .extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 4444))));
+    let response = app.oneshot(loopback).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+/// The browser test page is embedded in the binary and served from the same
+/// loopback origin, with a restrictive CSP and no external dependencies.
+#[tokio::test]
+async fn test_p4_static_test_page_is_served_from_loopback_origin() {
+    let app = create_router(test_state("test_p4_static_page.json"));
+
+    let response = app
+        .clone()
+        .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok()),
+        Some("text/html; charset=utf-8")
+    );
+    assert!(response
+        .headers()
+        .get("content-security-policy")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .contains("default-src 'self'"));
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let html = String::from_utf8(body.to_vec()).expect("HTML must be UTF-8");
+    assert!(html.contains("ZOE Local AI Runtime"));
+    assert!(html.contains("/ui/app.js"));
+    assert!(!html.contains("https://"), "the page must not use CDNs");
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/ui/app.js")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok()),
+        Some("application/javascript; charset=utf-8")
+    );
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let js = String::from_utf8(body.to_vec()).expect("JS must be UTF-8");
+    assert!(js.contains("/v1/chat/completions"));
+    assert!(js.contains("/api/settings"));
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/ui/app.css")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok()),
+        Some("text/css; charset=utf-8")
+    );
 }

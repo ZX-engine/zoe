@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ZOE Runtime Console</title>
+  <link rel="stylesheet" href="/ui/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>ZOE Local AI Runtime</h1>
+      <p class="subtitle">Static browser test page served by the ZOE API on this loopback origin.</p>
+    </div>
+    <div class="topbar-right">
+      <span id="connection" class="pill pill-muted">Connecting</span>
+      <button id="refresh" type="button">Refresh</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>Runtime</h2>
+      <dl class="grid">
+        <div><dt>Backend status</dt><dd id="backend-status">N/A</dd></div>
+        <div><dt>Execution mode</dt><dd id="execution-mode">Unavailable</dd></div>
+        <div><dt>Backend</dt><dd id="backend-name">N/A</dd></div>
+        <div><dt>Model loaded</dt><dd id="model-loaded">N/A</dd></div>
+        <div><dt>Generating</dt><dd id="generating">N/A</dd></div>
+        <div><dt>Active model</dt><dd id="active-model">None</dd></div>
+        <div><dt>Context</dt><dd id="context-length">N/A</dd></div>
+        <div><dt>Parameter count</dt><dd id="parameter-count">N/A</dd></div>
+      </dl>
+      <p class="note" id="execution-note">No execution note.</p>
+    </section>
+
+    <section class="card">
+      <h2>Hardware telemetry</h2>
+      <dl class="grid">
+        <div><dt>CPU</dt><dd id="cpu-model">N/A</dd></div>
+        <div><dt>CPU features</dt><dd id="cpu-features">N/A</dd></div>
+        <div><dt>RAM available</dt><dd id="ram-available">N/A</dd></div>
+        <div><dt>RAM total</dt><dd id="ram-total">N/A</dd></div>
+        <div><dt>Storage media</dt><dd id="storage-media">Unknown</dd></div>
+        <div><dt>Physical disk</dt><dd id="storage-disk">N/A</dd></div>
+        <div><dt>Disk free</dt><dd id="disk-free">N/A</dd></div>
+        <div><dt>Temperature</dt><dd id="temperature">Temperature unavailable</dd></div>
+      </dl>
+    </section>
+
+    <section class="card">
+      <h2>ZOE-managed streaming</h2>
+      <p class="note" id="streaming-availability">No streaming model is loaded.</p>
+      <dl class="grid" id="streaming-metrics">
+        <div><dt>Weight groups loaded</dt><dd id="stream-groups">0</dd></div>
+        <div><dt>Cache hits / misses</dt><dd id="stream-cache">0 / 0</dd></div>
+        <div><dt>Evictions</dt><dd id="stream-evictions">0</dd></div>
+        <div><dt>Bytes read</dt><dd id="stream-bytes">0 B</dd></div>
+        <div><dt>Time in reads</dt><dd id="stream-read-time">0.0 s</dd></div>
+        <div><dt>Resident / peak</dt><dd id="stream-resident">0 B / 0 B</dd></div>
+        <div><dt>Resident budget</dt><dd id="stream-budget">0 B</dd></div>
+        <div><dt>Layers executed</dt><dd id="stream-layers">0</dd></div>
+        <div><dt>Tokens generated</dt><dd id="stream-tokens">0</dd></div>
+        <div><dt>Read / execution errors</dt><dd id="stream-errors">0 / 0</dd></div>
+        <div><dt>Effective context</dt><dd id="stream-context">N/A</dd></div>
+        <div><dt>KV bytes</dt><dd id="stream-kv">N/A</dd></div>
+      </dl>
+    </section>
+
+    <section class="card">
+      <h2>Backend settings (applied at the next load)</h2>
+      <form id="settings-form" class="form-grid">
+        <label>Mode
+          <select id="settings-mode">
+            <option value="auto">auto</option>
+            <option value="native_mmap">native_mmap</option>
+            <option value="streaming">streaming</option>
+          </select>
+        </label>
+        <label>Context (tokens, blank = model value)
+          <input id="settings-context" type="number" min="128" max="32768" step="1" placeholder="model value">
+        </label>
+        <label>Resident weight budget (MiB)
+          <input id="settings-resident" type="number" min="1" step="1" required>
+        </label>
+        <label>KV budget (MiB)
+          <input id="settings-kv" type="number" min="1" step="1" required>
+        </label>
+        <label>Threads (blank = runtime default)
+          <input id="settings-threads" type="number" min="1" max="256" step="1" placeholder="default">
+        </label>
+        <label class="checkbox"><input id="settings-pin" type="checkbox"> Pin output head</label>
+        <label class="checkbox"><input id="settings-fallback" type="checkbox"> Allow non-silent fallback to native mmap</label>
+        <div class="form-actions">
+          <button type="submit">Save settings</button>
+          <button type="button" id="settings-reload">Reload from server</button>
+        </div>
+      </form>
+      <p class="note" id="settings-message">Settings changes require an unloaded model.</p>
+    </section>
+
+    <section class="card">
+      <h2>Model control</h2>
+      <div class="form-grid">
+        <label>Registered model
+          <select id="model-select"></select>
+        </label>
+        <div class="form-actions">
+          <button type="button" id="load-model">Load model</button>
+          <button type="button" id="unload-model">Unload model</button>
+        </div>
+        <label>Import a local GGUF path
+          <input id="import-path" type="text" placeholder="C:\path\to\model.gguf">
+        </label>
+        <div class="form-actions">
+          <button type="button" id="import-model">Inspect &amp; import</button>
+        </div>
+      </div>
+      <p class="note" id="model-message">No control request sent.</p>
+    </section>
+
+    <section class="card">
+      <h2>Chat completion test</h2>
+      <form id="chat-form" class="chat-form">
+        <label>System prompt (optional)
+          <input id="chat-system" type="text" placeholder="You are a concise assistant.">
+        </label>
+        <label>User message
+          <textarea id="chat-user" rows="3" required>Reply with one short sentence about the sky.</textarea>
+        </label>
+        <div class="inline-fields">
+          <label>Max tokens <input id="chat-max-tokens" type="number" min="1" max="4096" value="32"></label>
+          <label>Temperature <input id="chat-temperature" type="number" min="0" max="2" step="0.1" value="0"></label>
+          <label>Top-p <input id="chat-top-p" type="number" min="0" max="1" step="0.05" value="0.95"></label>
+          <label>Top-k <input id="chat-top-k" type="number" min="0" step="1" value="40"></label>
+        </div>
+        <div class="form-actions">
+          <button type="submit">Send to /v1/chat/completions</button>
+        </div>
+      </form>
+      <p class="note" id="chat-message">No request sent.</p>
+      <pre id="chat-output" class="output"></pre>
+    </section>
+  </main>
+
+  <script src="/ui/app.js" defer></script>
+</body>
+</html>

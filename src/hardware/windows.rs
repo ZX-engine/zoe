@@ -2,7 +2,10 @@ use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
-use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Storage::FileSystem::{
+    CreateFileW, GetDiskFreeSpaceExW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+};
 use windows_sys::Win32::System::ProcessStatus::{
     GetPerformanceInfo, GetProcessMemoryInfo, PERFORMANCE_INFORMATION, PROCESS_MEMORY_COUNTERS_EX,
 };
@@ -10,6 +13,7 @@ use windows_sys::Win32::System::SystemInformation::{
     GetSystemInfo, GlobalMemoryStatusEx, MEMORYSTATUSEX, SYSTEM_INFO,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessIoCounters, IO_COUNTERS};
+use windows_sys::Win32::System::IO::DeviceIoControl;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Win32MemoryStatus {
@@ -181,6 +185,172 @@ pub fn query_win32_disk<P: AsRef<Path>>(path: P) -> Option<Win32DiskStatus> {
         } else {
             None
         }
+    }
+}
+
+/// Storage media classification reported by Windows itself.
+///
+/// The classification is based on the device's seek-penalty property, never on
+/// measured throughput. A missing property produces `None`, which callers must
+/// report as unknown rather than guessing from the drive model.
+#[derive(Debug, Clone, Copy)]
+pub struct Win32StorageMedia {
+    pub physical_disk_number: Option<u32>,
+    pub incurs_seek_penalty: Option<bool>,
+}
+
+const IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS: u32 = 0x0056_0000;
+const IOCTL_STORAGE_QUERY_PROPERTY: u32 = 0x002D_1400;
+const STORAGE_DEVICE_SEEK_PENALTY_PROPERTY: u32 = 7;
+const PROPERTY_STANDARD_QUERY: u32 = 0;
+
+#[repr(C)]
+struct StoragePropertyQuery {
+    property_id: u32,
+    query_type: u32,
+    // The native structure ends in `BYTE AdditionalParameters[1]` and has a
+    // 12-byte aligned size. The padding keeps the input length identical.
+    additional_parameters: [u8; 4],
+}
+
+fn wide(path: &OsStr) -> Vec<u16> {
+    path.encode_wide().chain(std::iter::once(0)).collect()
+}
+
+/// Open a device/volume for query-only IOCTLs.
+///
+/// `dwDesiredAccess = 0` requests attributes only, so this works without
+/// administrator rights for the queries used here.
+fn open_device(name: &OsStr) -> Option<HANDLE> {
+    let name = wide(name);
+    // SAFETY: `name` is a NUL-terminated UTF-16 string that outlives the call.
+    // A null security descriptor and template handle are documented as valid.
+    let handle = unsafe {
+        CreateFileW(
+            name.as_ptr(),
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            0,
+            std::ptr::null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        None
+    } else {
+        Some(handle)
+    }
+}
+
+fn volume_disk_number(volume: HANDLE) -> Option<u32> {
+    // VOLUME_DISK_EXTENTS is variable-length: { DWORD count; DISK_EXTENT[] }.
+    // A byte buffer avoids declaring a fixed-size extent array and is read with
+    // explicit little-endian decoding.
+    let mut buffer = [0u8; 1024];
+    let mut returned: u32 = 0;
+    // SAFETY: the output buffer is valid for `buffer.len()` bytes, the input
+    // size is zero for this IOCTL, and `returned` is a valid out-pointer.
+    let ok = unsafe {
+        DeviceIoControl(
+            volume,
+            IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS,
+            std::ptr::null(),
+            0,
+            buffer.as_mut_ptr().cast(),
+            buffer.len() as u32,
+            &mut returned,
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 || returned < 12 {
+        return None;
+    }
+    let count = u32::from_le_bytes(buffer[0..4].try_into().ok()?);
+    if count == 0 {
+        return None;
+    }
+    // DISK_EXTENT starts at offset 8 (4-byte count + 4-byte alignment) and its
+    // first field is DiskNumber.
+    Some(u32::from_le_bytes(buffer[8..12].try_into().ok()?))
+}
+
+fn seek_penalty(disk: HANDLE) -> Option<bool> {
+    let query = StoragePropertyQuery {
+        property_id: STORAGE_DEVICE_SEEK_PENALTY_PROPERTY,
+        query_type: PROPERTY_STANDARD_QUERY,
+        additional_parameters: [0; 4],
+    };
+    // DEVICE_SEEK_PENALTY_DESCRIPTOR: version, size, BOOLEAN, padding.
+    let mut descriptor = [0u8; 16];
+    let mut returned: u32 = 0;
+    // SAFETY: `query` is a valid readable input buffer, `descriptor` is a valid
+    // writable output buffer, and `returned` is a valid out-pointer.
+    let ok = unsafe {
+        DeviceIoControl(
+            disk,
+            IOCTL_STORAGE_QUERY_PROPERTY,
+            (&query as *const StoragePropertyQuery).cast(),
+            std::mem::size_of::<StoragePropertyQuery>() as u32,
+            descriptor.as_mut_ptr().cast(),
+            descriptor.len() as u32,
+            &mut returned,
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 || returned < 9 {
+        // The seek-penalty property is fixed-size; any failure is reported as
+        // unknown rather than guessed from the drive model or throughput.
+        return None;
+    }
+    Some(descriptor[8] != 0)
+}
+
+/// Query the physical media backing the volume that contains `path`.
+///
+/// Drive letters are resolved through `IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS`,
+/// then the physical drive is asked for its seek-penalty property. UNC paths
+/// and failures return unknown values instead of a fabricated class.
+pub fn query_win32_storage_media<P: AsRef<Path>>(path: P) -> Win32StorageMedia {
+    let root = path.as_ref();
+    let volume_name = root
+        .to_string_lossy()
+        .trim_end_matches(['\\', '/'])
+        .to_string();
+    let volume_name = format!("\\\\.\\{volume_name}");
+    let Some(volume) = open_device(OsStr::new(&volume_name)) else {
+        return Win32StorageMedia {
+            physical_disk_number: None,
+            incurs_seek_penalty: None,
+        };
+    };
+    let disk_number = volume_disk_number(volume);
+    // SAFETY: `volume` was returned by CreateFileW and is closed exactly once.
+    unsafe {
+        CloseHandle(volume);
+    }
+
+    let Some(disk_number) = disk_number else {
+        return Win32StorageMedia {
+            physical_disk_number: None,
+            incurs_seek_penalty: None,
+        };
+    };
+    let disk_name = format!("\\\\.\\PhysicalDrive{disk_number}");
+    let Some(disk) = open_device(OsStr::new(&disk_name)) else {
+        return Win32StorageMedia {
+            physical_disk_number: Some(disk_number),
+            incurs_seek_penalty: None,
+        };
+    };
+    let penalty = seek_penalty(disk);
+    // SAFETY: `disk` was returned by CreateFileW and is closed exactly once.
+    unsafe {
+        CloseHandle(disk);
+    }
+    Win32StorageMedia {
+        physical_disk_number: Some(disk_number),
+        incurs_seek_penalty: penalty,
     }
 }
 

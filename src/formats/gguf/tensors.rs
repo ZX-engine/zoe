@@ -125,6 +125,37 @@ impl GgufDType {
         let blocks = num_elements.div_ceil(block_elements as u64);
         blocks * block_bytes as u64
     }
+
+    /// Numeric GGML type id used by the pinned llama.cpp/ggml build.
+    ///
+    /// GGUF tensor type ids and `enum ggml_type` share these values for every
+    /// dtype present in the supported GGUF files. `Unknown` cannot be mapped
+    /// and is rejected by the streaming backend instead of guessing.
+    pub fn ggml_type_id(&self) -> Option<i32> {
+        match self {
+            Self::F32 => Some(0),
+            Self::F16 => Some(1),
+            Self::Q4_0 => Some(2),
+            Self::Q4_1 => Some(3),
+            Self::Q5_0 => Some(6),
+            Self::Q5_1 => Some(7),
+            Self::Q8_0 => Some(8),
+            Self::Q8_1 => Some(9),
+            Self::Q2_K => Some(10),
+            Self::Q3_K => Some(11),
+            Self::Q4_K => Some(12),
+            Self::Q5_K => Some(13),
+            Self::Q6_K => Some(14),
+            Self::Q8_K => Some(15),
+            Self::I8 => Some(16),
+            Self::I16 => Some(17),
+            Self::I32 => Some(18),
+            Self::I64 => Some(19),
+            Self::F64 => Some(20),
+            Self::BF16 => Some(30),
+            Self::Unknown(_) => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

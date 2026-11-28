@@ -4,9 +4,12 @@ use crate::inference::BackendLifecycle;
 use crate::mapping::ModelExecutionMap;
 use crate::memory::{MemoryBudget, MemoryTelemetryService, RuntimeMemorySnapshot};
 use crate::model::ModelRegistry;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::{watch, RwLock};
+
+use super::settings::{RuntimeSettings, DEFAULT_SETTINGS_PATH};
 
 /// Smallest runtime context window the native backend accepts.
 pub const MIN_RUNTIME_CONTEXT_LENGTH: u32 = 128;
@@ -33,6 +36,8 @@ pub struct AppState {
     /// can be requested with `ZOE_CONTEXT_LENGTH`; only the in-memory map is
     /// adjusted, never the model file or the persisted map.
     pub context_override: Option<u32>,
+    /// Location of the persisted runtime settings document.
+    settings_path: PathBuf,
     shutdown_tx: watch::Sender<bool>,
 }
 
@@ -69,8 +74,31 @@ impl AppState {
             server_address,
             instance_id: format!("{}-{}", std::process::id(), now_epoch_ms()),
             context_override,
+            settings_path: PathBuf::from(DEFAULT_SETTINGS_PATH),
             shutdown_tx,
         }
+    }
+
+    /// Override the settings location (used by tests and embedders).
+    pub fn with_settings_path(mut self, path: PathBuf) -> Self {
+        self.settings_path = path;
+        self
+    }
+
+    pub fn settings_path(&self) -> &Path {
+        &self.settings_path
+    }
+
+    /// Apply the persisted backend settings for the next model load.
+    ///
+    /// Startup calls this once before serving requests. A missing file keeps
+    /// the documented defaults; an invalid file is logged and replaced in
+    /// memory by defaults rather than preventing the runtime from starting.
+    /// The returned settings describe what was actually applied.
+    pub fn apply_persisted_settings(&self) -> Result<RuntimeSettings> {
+        let settings = RuntimeSettings::load_or_default(&self.settings_path);
+        self.backend.set_runtime_config(settings.backend.clone())?;
+        Ok(settings)
     }
 
     /// Parse the documented `ZOE_CONTEXT_LENGTH` override.

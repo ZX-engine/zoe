@@ -1,25 +1,38 @@
+use axum::extract::connect_info::ConnectInfo;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::extract::{FromRequestParts, Path, State};
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::Arc;
 
 use super::errors::OpenAiErrorResponse;
 use super::models::{ModelListResponse, ModelObject};
-use crate::app::AppState;
+use crate::app::{AppState, RuntimeSettings};
 use crate::core::types::ModelId;
 use crate::core::ZoeError;
-use crate::inference::{BackendStatus, ChatMessage, GenerationParams, GenerationResult};
+use crate::inference::{
+    BackendRuntimeConfig, BackendStatus, ChatMessage, ExecutionMode, GenerationParams,
+    GenerationResult,
+};
 use crate::mapping::{ExecutionMapPersistence, ExecutionMapValidator};
 use crate::model::{ModelImportPolicy, ModelImporter};
 
 const PHASE: u32 = 2;
 const DEFAULT_MAX_TOKENS: usize = 128;
 const MAX_ALLOWED_TOKENS: usize = 4096;
+
+/// Static browser test page, served from the same loopback origin as the API.
+const TEST_PAGE_HTML: &str = include_str!("../../ui/web/index.html");
+const TEST_PAGE_CSS: &str = include_str!("../../ui/web/styles.css");
+const TEST_PAGE_JS: &str = include_str!("../../ui/web/app.js");
+const TEST_PAGE_CSP: &str = "default-src 'self'; connect-src 'self'; img-src 'self' data:; \
+                             style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'self'";
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct HealthResponse {
@@ -96,8 +109,39 @@ pub struct LoadModelResponse {
     pub backend_status: BackendStatus,
 }
 
+/// Restricts mutating administrative endpoints to loopback peers.
+///
+/// The server already binds `127.0.0.1`, so this is defence in depth against
+/// an accidental future bind or a proxy that forwards a non-loopback peer.
+/// Requests without connection metadata (in-process tests) are allowed; the
+/// listener is the authority in that case.
+struct AdminAccess;
+
+impl FromRequestParts<AppState> for AdminAccess {
+    type Rejection = (StatusCode, Json<OpenAiErrorResponse>);
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        _state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let peer = parts
+            .extensions
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|info| info.0);
+        match peer {
+            Some(address) if !address.ip().is_loopback() => Err(OpenAiErrorResponse::forbidden(
+                "administrative endpoints accept loopback clients only",
+            )),
+            _ => Ok(Self),
+        }
+    }
+}
+
 pub fn create_router(state: AppState) -> Router {
     Router::new()
+        .route("/", get(test_page_handler))
+        .route("/ui/app.css", get(test_page_css_handler))
+        .route("/ui/app.js", get(test_page_js_handler))
         .route("/health", get(health_handler))
         .route("/v1/health", get(health_handler))
         .route("/v1/models", get(list_models_handler))
@@ -106,11 +150,44 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/status", get(status_handler))
         .route("/api/telemetry", get(telemetry_handler))
         .route("/metrics", get(metrics_handler))
+        .route(
+            "/api/settings",
+            get(get_settings_handler).post(update_settings_handler),
+        )
         .route("/api/models/import", post(import_model_handler))
         .route("/api/models/{model_id}/load", post(load_model_handler))
         .route("/api/runtime/unload", post(unload_model_handler))
         .route("/api/runtime/shutdown", post(shutdown_handler))
         .with_state(state)
+}
+
+fn static_response(content_type: &'static str, body: &'static str) -> impl IntoResponse {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        axum::http::header::CONTENT_TYPE,
+        HeaderValue::from_static(content_type),
+    );
+    headers.insert(
+        HeaderName::from_static("content-security-policy"),
+        HeaderValue::from_static(TEST_PAGE_CSP),
+    );
+    headers.insert(
+        HeaderName::from_static("x-content-type-options"),
+        HeaderValue::from_static("nosniff"),
+    );
+    (headers, body)
+}
+
+async fn test_page_handler() -> impl IntoResponse {
+    static_response("text/html; charset=utf-8", TEST_PAGE_HTML)
+}
+
+async fn test_page_css_handler() -> impl IntoResponse {
+    static_response("text/css; charset=utf-8", TEST_PAGE_CSS)
+}
+
+async fn test_page_js_handler() -> impl IntoResponse {
+    static_response("application/javascript; charset=utf-8", TEST_PAGE_JS)
 }
 
 async fn health_handler(State(state): State<AppState>) -> Json<HealthResponse> {
@@ -393,6 +470,17 @@ async fn status_handler(State(state): State<AppState>) -> impl IntoResponse {
     let backend_name = state.backend.backend_name();
     let memory = state.latest_memory();
     let metrics = state.metrics.snapshot();
+    let execution_mode = state.backend.execution_mode();
+    let execution_mode_label = execution_mode
+        .map(ExecutionMode::label)
+        .unwrap_or("Unavailable");
+    let execution_note = state.backend.execution_note();
+    let streaming = state.backend.streaming_stats();
+    let runtime_config = state.backend.runtime_config();
+    let backend_available = state.backend.is_operational();
+    let model_loaded = state.backend.is_model_loaded();
+    let generating = state.backend.is_generating();
+    let model_runtime = state.backend.loaded_model_metrics();
 
     Json(serde_json::json!({
         "runtime": "ZOE",
@@ -402,9 +490,15 @@ async fn status_handler(State(state): State<AppState>) -> impl IntoResponse {
         "server_address": state.server_address,
         "backend_status": backend_status,
         "backend_name": backend_name,
-        "model_loaded": state.backend.is_model_loaded(),
-        "generating": state.backend.is_generating(),
-        "model_runtime": state.backend.loaded_model_metrics(),
+        "backend_available": backend_available,
+        "model_loaded": model_loaded,
+        "generating": generating,
+        "model_runtime": model_runtime,
+        "execution_mode": execution_mode,
+        "execution_mode_label": execution_mode_label,
+        "execution_note": execution_note,
+        "streaming": streaming,
+        "runtime_config": runtime_config,
         "registered_models_count": registry.count(),
         "active_model": registry.active_model().map(|m| &m.name),
         "hardware": *hw,
@@ -416,6 +510,78 @@ async fn status_handler(State(state): State<AppState>) -> impl IntoResponse {
             "max_parameters": ModelImportPolicy::test_stage_1b().max_parameters,
         },
     }))
+}
+
+async fn get_settings_handler(State(state): State<AppState>) -> impl IntoResponse {
+    let config = state.backend.runtime_config().unwrap_or_default();
+    let model_loaded = state.backend.is_model_loaded();
+    let execution_mode = state.backend.execution_mode();
+    let execution_mode_label = execution_mode
+        .map(ExecutionMode::label)
+        .unwrap_or("Unavailable");
+    Json(serde_json::json!({
+        "success": true,
+        "backend": config,
+        "model_loaded": model_loaded,
+        "requires_unload": model_loaded,
+        "settings_path": state.settings_path().display().to_string(),
+        "execution_mode": execution_mode,
+        "execution_mode_label": execution_mode_label,
+    }))
+}
+
+/// Validate, apply and persist backend settings for the next load.
+///
+/// The in-memory change is applied first so the lifecycle can reject it while
+/// a model is loaded. If the disk write fails, the previous configuration is
+/// restored; the API never reports success for a setting that was not saved.
+async fn update_settings_handler(
+    State(state): State<AppState>,
+    _admin: AdminAccess,
+    payload: Result<Json<BackendRuntimeConfig>, JsonRejection>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<OpenAiErrorResponse>)> {
+    let Json(config) = payload.map_err(|rejection| {
+        OpenAiErrorResponse::bad_request(format!("invalid request body: {rejection}"))
+    })?;
+    config.validate().map_err(|error| {
+        OpenAiErrorResponse::bad_request(format!("invalid backend settings: {error}"))
+    })?;
+    if state.backend.is_model_loaded() {
+        return Err(OpenAiErrorResponse::conflict(
+            "unload the model before changing backend settings; the reported mode must describe the running process",
+            "settings_require_unload",
+        ));
+    }
+
+    let previous = state.backend.runtime_config();
+    state
+        .backend
+        .set_runtime_config(config.clone())
+        .map_err(|error| match error {
+            ZoeError::Validation(message) => OpenAiErrorResponse::bad_request(message),
+            other => OpenAiErrorResponse::inference_unavailable(other.to_string()),
+        })?;
+
+    let settings = RuntimeSettings::from_backend(config.clone());
+    if let Err(error) = settings.save_atomic(state.settings_path()) {
+        if let Some(previous) = previous {
+            if let Err(rollback) = state.backend.set_runtime_config(previous) {
+                tracing::error!(
+                    "failed to restore backend settings after a save error: {rollback}"
+                );
+            }
+        }
+        return Err(OpenAiErrorResponse::inference_unavailable(format!(
+            "backend settings were not persisted: {error}"
+        )));
+    }
+
+    Ok(Json(serde_json::json!({
+        "success": true,
+        "backend": config,
+        "settings_path": state.settings_path().display().to_string(),
+        "requires_unload": false,
+    })))
 }
 
 async fn telemetry_handler(State(state): State<AppState>) -> impl IntoResponse {
@@ -449,6 +615,7 @@ async fn metrics_handler(State(state): State<AppState>) -> impl IntoResponse {
 
 async fn import_model_handler(
     State(state): State<AppState>,
+    _admin: AdminAccess,
     payload: Result<Json<ImportModelRequest>, JsonRejection>,
 ) -> Result<Json<ImportModelResponse>, (StatusCode, Json<OpenAiErrorResponse>)> {
     let Json(payload) = payload.map_err(|rejection| {
@@ -501,6 +668,7 @@ async fn import_model_handler(
 
 async fn load_model_handler(
     State(state): State<AppState>,
+    _admin: AdminAccess,
     Path(model_id): Path<String>,
 ) -> Result<Json<LoadModelResponse>, (StatusCode, Json<OpenAiErrorResponse>)> {
     let id = ModelId::from(model_id.clone());
@@ -571,6 +739,7 @@ async fn load_model_handler(
 
 async fn unload_model_handler(
     State(state): State<AppState>,
+    _admin: AdminAccess,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<OpenAiErrorResponse>)> {
     let backend = state.backend.clone();
     tokio::task::spawn_blocking(move || backend.unload())
@@ -596,7 +765,7 @@ async fn unload_model_handler(
 /// The response is returned first; the actual stop signal is delivered after a
 /// short delay so the client sees a successful reply. The soak harness uses
 /// this endpoint to stop its own server process deterministically.
-async fn shutdown_handler(State(state): State<AppState>) -> impl IntoResponse {
+async fn shutdown_handler(State(state): State<AppState>, _admin: AdminAccess) -> impl IntoResponse {
     tracing::info!("Graceful shutdown requested through the API");
     state.request_shutdown();
     (

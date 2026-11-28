@@ -1,4 +1,4 @@
-import { Button, VerticalBox, HorizontalBox, TabWidget, LineEdit, ScrollView } from "std-widgets.slint";
+import { Button, CheckBox, VerticalBox, HorizontalBox, TabWidget, LineEdit, ScrollView } from "std-widgets.slint";
 
 export component AdminWindow inherits Window {
     title: "ZOE — Administrative Runtime Console";
@@ -20,6 +20,9 @@ export component AdminWindow inherits Window {
     
     in-out property <string> disk_total: "N/A";
     in-out property <string> disk_free: "N/A";
+    in-out property <string> storage_media: "Unknown";
+    in-out property <string> storage_disk: "N/A";
+    in-out property <string> temperature: "Temperature unavailable";
     
     in-out property <string> working_set_budget: "2048 MB";
     in-out property <string> streaming_budget: "1536 MB";
@@ -28,11 +31,32 @@ export component AdminWindow inherits Window {
     in-out property <string> memory_pressure: "Normal";
 
     in-out property <string> api_status: "Listening on http://127.0.0.1:8080";
-    in-out property <string> inference_status: "Phase 2: Native backend";
+    in-out property <string> inference_status: "Native backend";
     in-out property <string> backend_status: "Unloaded";
     in-out property <string> loaded_model: "None";
     in-out property <string> active_model: "None selected";
     in-out property <int> model_count: 0;
+
+    in-out property <string> execution_mode: "Unavailable";
+    in-out property <string> execution_note: "No model is loaded.";
+    in-out property <string> stream_groups: "0";
+    in-out property <string> stream_cache: "0 / 0";
+    in-out property <string> stream_bytes: "0 B";
+    in-out property <string> stream_read_time: "0.00 s";
+    in-out property <string> stream_resident: "0 B / 0 B";
+    in-out property <string> stream_budget: "0 B";
+    in-out property <string> stream_tokens: "0";
+    in-out property <string> stream_errors: "0 / 0";
+    in-out property <string> stream_context: "N/A";
+
+    in-out property <string> settings_mode: "auto";
+    in-out property <string> settings_context: "";
+    in-out property <string> settings_resident_mib: "256";
+    in-out property <string> settings_kv_mib: "128";
+    in-out property <string> settings_threads: "";
+    in-out property <bool> settings_pin_head: true;
+    in-out property <bool> settings_allow_fallback: false;
+    in-out property <string> settings_message: "Settings apply at the next model load.";
 
     in-out property <string> status_log: "Runtime started. Listening for incoming connections.";
     in-out property <string> import_input_path: "";
@@ -42,6 +66,7 @@ export component AdminWindow inherits Window {
     callback import_model(string);
     callback load_model();
     callback unload_model();
+    callback apply_settings(string, string, string, string, string, bool, bool);
 
     VerticalBox {
         padding: 16px;
@@ -67,7 +92,7 @@ export component AdminWindow inherits Window {
                         font-weight: 700;
                     }
                     Text {
-                        text: "Phase 2: Runtime Telemetry, Native Backend & Model Execution";
+                        text: "Runtime telemetry, native backend & ZOE-managed weight streaming";
                         color: #9aa0a6;
                         font-size: 11px;
                     }
@@ -155,7 +180,9 @@ export component AdminWindow inherits Window {
                                 Text { text: "PRIMARY STORAGE"; color: #f28b82; font-weight: 700; }
                                 Text { text: "Capacity: " + root.disk_total; color: #e8eaed; }
                                 Text { text: "Free Space: " + root.disk_free; color: #e8eaed; }
-                                Text { text: "Storage Type: SATA SSD (Kingston A400)"; color: #9aa0a6; }
+                                Text { text: "Media: " + root.storage_media; color: #e8eaed; }
+                                Text { text: "Device: " + root.storage_disk; color: #9aa0a6; }
+                                Text { text: root.temperature; color: #9aa0a6; }
                             }
                         }
                     }
@@ -242,6 +269,129 @@ export component AdminWindow inherits Window {
                             if root.import_result_message != "": Text {
                                 text: root.import_result_message;
                                 color: #81c995;
+                            }
+                        }
+                    }
+                }
+            }
+
+            Tab {
+                title: "Runtime & Streaming";
+
+                ScrollView {
+                    VerticalBox {
+                        spacing: 12px;
+                        padding: 8px;
+
+                        Rectangle {
+                            background: #252530;
+                            border-radius: 6px;
+                            VerticalBox {
+                                padding: 12px;
+                                spacing: 6px;
+                                Text { text: "ACTUAL EXECUTION PATH"; color: #8ab4f8; font-weight: 700; }
+                                Text { text: "Mode: " + root.execution_mode; color: #81c995; font-weight: 700; }
+                                Text { text: root.execution_note; color: #e8eaed; wrap: word-wrap; }
+                                Text { text: "Backend: " + root.backend_status; color: #fbbc04; }
+                                Text { text: "Loaded Model: " + root.loaded_model; color: #e8eaed; }
+                            }
+                        }
+
+                        Rectangle {
+                            background: #252530;
+                            border-radius: 6px;
+                            VerticalBox {
+                                padding: 12px;
+                                spacing: 6px;
+                                Text { text: "ZOE-MANAGED STREAMING COUNTERS"; color: #c58af9; font-weight: 700; }
+                                HorizontalBox {
+                                    spacing: 18px;
+                                    Text { text: "Groups loaded: " + root.stream_groups; color: #e8eaed; }
+                                    Text { text: "Cache hits/misses: " + root.stream_cache; color: #e8eaed; }
+                                    Text { text: "Tokens: " + root.stream_tokens; color: #e8eaed; }
+                                }
+                                HorizontalBox {
+                                    spacing: 18px;
+                                    Text { text: "Bytes read: " + root.stream_bytes; color: #e8eaed; }
+                                    Text { text: "Read time: " + root.stream_read_time; color: #e8eaed; }
+                                    Text { text: "Errors (read/exec): " + root.stream_errors; color: #e8eaed; }
+                                }
+                                HorizontalBox {
+                                    spacing: 18px;
+                                    Text { text: "Resident/peak: " + root.stream_resident; color: #e8eaed; }
+                                    Text { text: "Budget: " + root.stream_budget; color: #e8eaed; }
+                                    Text { text: "Effective context: " + root.stream_context; color: #e8eaed; }
+                                }
+                                Text { text: "Counters come from the streaming executor; they stay empty when native mmap is active."; color: #9aa0a6; font-size: 11px; }
+                            }
+                        }
+
+                        Rectangle {
+                            background: #252530;
+                            border-radius: 6px;
+                            VerticalBox {
+                                padding: 12px;
+                                spacing: 8px;
+                                Text { text: "BACKEND SETTINGS (NEXT LOAD)"; color: #8ab4f8; font-weight: 700; }
+                                HorizontalBox {
+                                    spacing: 8px;
+                                    Text { text: "Mode (auto / native_mmap / streaming):"; color: #9aa0a6; }
+                                    mode_edit := LineEdit {
+                                        text <=> root.settings_mode;
+                                    }
+                                }
+                                HorizontalBox {
+                                    spacing: 8px;
+                                    Text { text: "Context (blank = model):"; color: #9aa0a6; }
+                                    context_edit := LineEdit {
+                                        text <=> root.settings_context;
+                                    }
+                                }
+                                HorizontalBox {
+                                    spacing: 8px;
+                                    Text { text: "Resident budget (MiB):"; color: #9aa0a6; }
+                                    resident_edit := LineEdit {
+                                        text <=> root.settings_resident_mib;
+                                    }
+                                    Text { text: "KV budget (MiB):"; color: #9aa0a6; }
+                                    kv_edit := LineEdit {
+                                        text <=> root.settings_kv_mib;
+                                    }
+                                }
+                                HorizontalBox {
+                                    spacing: 8px;
+                                    Text { text: "Threads (blank = runtime):"; color: #9aa0a6; }
+                                    threads_edit := LineEdit {
+                                        text <=> root.settings_threads;
+                                    }
+                                }
+                                CheckBox {
+                                    text: "Pin output head in the resident cache";
+                                    checked <=> root.settings_pin_head;
+                                }
+                                CheckBox {
+                                    text: "Allow non-silent fallback to native mmap";
+                                    checked <=> root.settings_allow_fallback;
+                                }
+                                HorizontalBox {
+                                    spacing: 8px;
+                                    Button {
+                                        text: "Apply Settings";
+                                        clicked => {
+                                            root.apply_settings(
+                                                mode_edit.text,
+                                                context_edit.text,
+                                                resident_edit.text,
+                                                kv_edit.text,
+                                                threads_edit.text,
+                                                root.settings_pin_head,
+                                                root.settings_allow_fallback
+                                            );
+                                        }
+                                    }
+                                    Text { text: root.settings_message; color: #fbbc04; wrap: word-wrap; }
+                                }
+                                Text { text: "Settings are validated and saved atomically; changing them requires an unloaded model."; color: #9aa0a6; font-size: 11px; }
                             }
                         }
                     }

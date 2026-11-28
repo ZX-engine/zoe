@@ -22,18 +22,21 @@ impl ApiServer {
         let listener = TcpListener::bind(self.addr).await?;
         tracing::info!("ZOE API server listening on http://{}", self.addr);
 
-        axum::serve(listener, app)
-            .with_graceful_shutdown(async move {
-                while shutdown_rx.changed().await.is_ok() {
-                    if *shutdown_rx.borrow() {
-                        tracing::info!(
-                            "API server received shutdown signal, draining connections..."
-                        );
-                        break;
-                    }
+        // Connection metadata is what the administrative guard inspects; the
+        // listener itself is loopback-only.
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .with_graceful_shutdown(async move {
+            while shutdown_rx.changed().await.is_ok() {
+                if *shutdown_rx.borrow() {
+                    tracing::info!("API server received shutdown signal, draining connections...");
+                    break;
                 }
-            })
-            .await?;
+            }
+        })
+        .await?;
 
         tracing::info!("API server shutdown complete.");
         Ok(())

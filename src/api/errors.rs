@@ -81,6 +81,27 @@ impl OpenAiErrorResponse {
             Json(Self::new(detail, "server_error", "inference_cancelled")),
         )
     }
+
+    pub fn forbidden<M: Into<String>>(detail: M) -> (StatusCode, Json<Self>) {
+        (
+            StatusCode::FORBIDDEN,
+            Json(Self::new(
+                detail,
+                "invalid_request_error",
+                "admin_forbidden",
+            )),
+        )
+    }
+
+    pub fn conflict<M: Into<String>, C: Into<String>>(
+        detail: M,
+        code: C,
+    ) -> (StatusCode, Json<Self>) {
+        (
+            StatusCode::CONFLICT,
+            Json(Self::new(detail, "invalid_request_error", code)),
+        )
+    }
 }
 
 impl IntoResponse for OpenAiErrorResponse {

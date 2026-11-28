@@ -11,6 +11,14 @@ pub struct CpuInfo {
     pub has_fma: bool,
     pub has_sse41: bool,
     pub has_sse42: bool,
+    /// Package temperature in degrees Celsius, when a reliable sensor exists.
+    ///
+    /// Win32 does not expose a portable package-temperature API. ACPI/WMI
+    /// thermal zones are firmware-dependent, frequently absent on desktops and
+    /// virtual machines, and can report chassis rather than CPU values. This
+    /// field stays `None` unless a real sensor is read; the UI then shows
+    /// "Temperature unavailable" instead of a fabricated number.
+    pub temperature_celsius: Option<f32>,
 }
 
 impl CpuInfo {
@@ -38,7 +46,14 @@ impl CpuInfo {
             has_fma,
             has_sse41,
             has_sse42,
+            temperature_celsius: None,
         }
+    }
+
+    pub fn display_temperature(&self) -> String {
+        self.temperature_celsius
+            .map(|value| format!("{value:.1} °C"))
+            .unwrap_or_else(|| "Temperature unavailable".to_string())
     }
 
     pub fn feature_summary(&self) -> String {
