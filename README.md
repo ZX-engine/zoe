@@ -150,6 +150,22 @@ Rust/FFI boundary: all `unsafe` is confined to Win32 calls
 wrappers (`src/inference/native.rs`, `native/*.c`), each with SAFETY
 comments. Checked arithmetic is required for offsets, sizes, and shapes.
 
+## Interface
+
+The Slint desktop dashboard (software-rendered for legacy GPUs), web UI with
+the same information:
+
+![ZOE overview (dark)](docs/images/overview-dark.png)
+
+![ZOE model registry](docs/images/models.png)
+
+![ZOE performance and telemetry](docs/images/performance.png)
+
+![ZOE overview (Arabic, RTL)](docs/images/overview-arabic.png)
+
+Screenshots are from the development host (model unloaded; temperature
+shown unavailable because the platform exposes no sensor — by design).
+
 ## 6. Supported hardware
 
 - **Verified:** Windows 10/11 x86_64, MSVC toolchain, Intel Core
