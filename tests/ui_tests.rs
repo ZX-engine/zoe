@@ -65,8 +65,9 @@ fn arabic_catalogue_uses_arabic_script() {
     let catalogue = UiStrings::arabic();
     let mut without_arabic = Vec::new();
     for (key, value) in catalogue_entries(&catalogue) {
-        // The language codes are intentionally not translated.
-        if key == "language_code_en" || key == "language_code_ar" {
+        // The language codes are intentionally not translated. The product
+        // name is a brand, not translated either.
+        if key == "language_code_en" || key == "language_code_ar" || key == "app_name" {
             continue;
         }
         if !value
@@ -95,7 +96,20 @@ fn generated_string_keys_match_the_catalogue() {
     let generated =
         std::fs::read_to_string(root.join("ui/strings.slint")).expect("the key list must exist");
 
-    let catalogue_keys: BTreeSet<String> = catalogue
+    // Restrict extraction to the catalogue!{} block, as the generator does in
+    // parse_entries, so `=>` arms elsewhere in the file (e.g. `_ => None`) are
+    // not picked up as catalogue keys.
+    let block_start = catalogue
+        .find("catalogue! {")
+        .expect("the catalogue block must exist");
+    let block_end = catalogue[block_start..]
+        .find("\n}\n")
+        .or_else(|| catalogue[block_start..].find("\n}\r\n"))
+        .expect("the catalogue block must be terminated")
+        + block_start;
+    let catalogue_block = &catalogue[block_start..block_end];
+
+    let catalogue_keys: BTreeSet<String> = catalogue_block
         .lines()
         .filter_map(|line| {
             let trimmed = line.trim();
