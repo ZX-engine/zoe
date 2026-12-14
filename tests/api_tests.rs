@@ -11,7 +11,7 @@ use zoe::app::{AppState, RuntimeSettings};
 use zoe::core::ZoeError;
 use zoe::inference::{
     BackendLifecycle, BackendRuntimeConfig, BackendStatus, ExecutionMode, InferenceBackend,
-    LoadedModelMetrics,
+    LoadedModelMetrics, NATIVE_BACKEND_COMPILED,
 };
 use zoe::mapping::ModelExecutionMap;
 use zoe::model::ModelRegistry;
@@ -200,7 +200,19 @@ async fn test_api_status_exposes_test_stage_policy() {
     assert_eq!(json["phase"], 2);
     assert_eq!(json["model_policy"]["stage"], "test-stage-1b");
     assert_eq!(json["model_policy"]["max_parameters"], 1_000_000_000u64);
-    assert!(json["backend_status"].is_string());
+    // Two build modes: with the pinned llama.cpp libraries linked
+    // (NATIVE_BACKEND_COMPILED) backend_status is a plain string such as
+    // "Unloaded"; without them (CI/clean-clone) it is
+    // {"Unavailable": "<reason>"} from UnavailableBackend.
+    if NATIVE_BACKEND_COMPILED {
+        assert!(json["backend_status"].is_string());
+    } else {
+        assert!(json["backend_status"].is_object());
+        assert!(!json["backend_status"]["Unavailable"]
+            .as_str()
+            .unwrap_or("")
+            .is_empty());
+    }
 }
 
 #[tokio::test]
@@ -379,7 +391,15 @@ async fn test_p3_05_import_and_unload_failure_paths() {
     let (status, json) = post_json(app, "/api/runtime/unload", "{}").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(json["success"], true);
-    assert_eq!(json["backend_status"], "Unloaded");
+    if NATIVE_BACKEND_COMPILED {
+        assert_eq!(json["backend_status"], "Unloaded");
+    } else {
+        assert!(json["backend_status"].is_object());
+        assert!(!json["backend_status"]["Unavailable"]
+            .as_str()
+            .unwrap_or("")
+            .is_empty());
+    }
 }
 
 /// The shutdown route must acknowledge first and then deliver the runtime
@@ -545,8 +565,12 @@ async fn test_p4_status_reports_execution_mode_and_streaming_fields() {
     assert_eq!(json["execution_mode"], serde_json::Value::Null);
     assert_eq!(json["execution_mode_label"], "Unavailable");
     assert_eq!(json["streaming"], serde_json::Value::Null);
-    assert!(json["runtime_config"].is_object());
-    assert_eq!(json["runtime_config"]["mode"], "auto");
+    if NATIVE_BACKEND_COMPILED {
+        assert!(json["runtime_config"].is_object());
+        assert_eq!(json["runtime_config"]["mode"], "auto");
+    } else {
+        assert!(json["runtime_config"].is_null());
+    }
     assert!(json["backend_available"].is_boolean());
 }
 

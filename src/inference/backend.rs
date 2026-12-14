@@ -111,6 +111,8 @@ impl ExecutionMode {
     }
 }
 
+/// True when the pinned llama.cpp libraries were linked at build time (see build.rs).
+pub const NATIVE_BACKEND_COMPILED: bool = cfg!(zoe_native_available);
 /// Smallest accepted weight budget (1 MiB).
 ///
 /// The streaming loader applies the stricter model-specific checks (largest
