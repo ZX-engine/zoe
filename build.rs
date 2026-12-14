@@ -30,6 +30,14 @@ fn main() {
         llama_release.join("llama.lib"),
     ];
 
+    // Declare the library paths unconditionally, before the existence
+    // check: without this, Cargo caches the "no native backend" result and
+    // never reruns this script when the libraries appear later (e.g. after
+    // scripts/build-native.ps1), leaving cfg(zoe_native_available) unset.
+    for lib in &required_libs {
+        println!("cargo:rerun-if-changed={}", lib.display());
+    }
+
     if !required_libs.iter().all(|p| p.exists()) {
         println!(
             "cargo:warning=native llama.cpp libraries not found under {}; \
@@ -68,10 +76,6 @@ fn main() {
     // Windows system libraries required by the static ggml/llama build.
     for lib in ["advapi32", "ole32", "shell32", "user32", "bcrypt", "ws2_32"] {
         println!("cargo:rustc-link-lib={lib}");
-    }
-
-    for lib in required_libs {
-        println!("cargo:rerun-if-changed={}", lib.display());
     }
 
     println!("cargo:rustc-cfg=zoe_native_available");
