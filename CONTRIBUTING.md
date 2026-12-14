@@ -3,7 +3,7 @@
 ZOE is developed against real, resource-constrained hardware. Honesty rules
 come first: no fabricated inference output, metrics, temperatures, or test
 results; never mark untested functionality complete. The full engineering
-rules are in [AGENTS.md](AGENTS.md) — please read them before sending a pull
+rules are summarized below — please read them before sending a pull
 request.
 
 ## Setup

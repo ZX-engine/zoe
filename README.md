@@ -64,8 +64,8 @@ design rules: if a backend is unavailable, the API says so.
 
 ## 4. Current implementation status
 
-Classification is based on the project's test suites and phase reports
-(`docs/implementation/`). Full evidence table: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#feature-status-evidence).
+Classification is based on the project's test suites and its recorded
+development measurements. Full evidence table: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#feature-status-evidence).
 
 **Verified (on the development host, Windows 10 x64, i7-2620M-class CPU with
 AVX but no AVX2/FMA/F16C):**
@@ -99,7 +99,7 @@ is pending — see roadmap).
 **Experimental / blocked:** multi-shard streaming above 1B parameters,
 including Qwen2.5-14B. A 30-minute soak attempt on 2026-12-06 was stopped
 at ~130 s by critical memory pressure with correct partial execution and
-zero engine errors (`docs/implementation/PHASE5_14B_30MIN_REPORT.md`).
+zero engine errors (development Phase-5 records).
 **14B inference is not validated.**
 
 **Unsupported:** SSE token streaming (`stream:true` returns
@@ -285,7 +285,7 @@ each Qwen2 layer on ggml kernels with caller-owned buffers and a custom KV
 layout, and evicts groups under a resident byte budget (LRU residency
 cache). A vocab-only llama model handle is loaded solely to reuse the
 GGUF's exact tokenizer, chat template, and EOS tokens. Measured behaviour
-and its limits are documented in `docs/implementation/PHASE4_FINAL_REPORT.md`
+and its limits are documented in the development Phase-4 records
 (Phase-4 trace: 26 groups, ~2.12 GB read from disk for 8 greedy tokens,
 output byte-identical to native; peak resident ~199 MB at ctx 1024).
 
@@ -307,15 +307,15 @@ full tables in the linked reports):
 - **Phase 3 soak (2026-11-24):** 3600 s, ctx 1024, 1464/1464 HTTP 200,
   0 inference errors, mean latency 2452 ms (max 73 727 ms), working set
   24 → 455 MB. Full 32768-context self-test failed on the 6 GB host and is
-  disclosed as such. (`PHASE3_FINAL_REPORT.md`)
+  disclosed as such. (Development Phase-3 records.)
 - **Phase 4 streaming trace (2026-11-28):** ctx 1024, resident 192 MiB,
   8 greedy tokens byte-identical between streaming and native; one
   same-run comparison showed streaming 16.4 s vs native 108.8 s — a single
-  run, explicitly not a general claim. (`PHASE4_FINAL_REPORT.md`)
+  run, explicitly not a general claim. (Development Phase-4 records.)
 - **Phase 5 14B attempt (2026-12-06):** correct partial execution (1–2 real
   tokens, TTFT ~133 s), then blocked at ~130 s of a planned 1800 s window
   by critical memory pressure; resident budget held, 0 engine errors.
-  (`PHASE5_14B_30MIN_REPORT.md`)
+  (Development Phase-5 records.)
 
 No claim is made that ZOE is faster than llama.cpp, Ollama, or any other
 engine. Fair, reproducible comparisons are future work (see Roadmap).
@@ -358,8 +358,8 @@ checksums.
 ## 20. Contributions
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
-`AGENTS.md` contains the project's engineering rules for contributors
-(honest telemetry, tested changes, `-j 1` builds on low-memory hosts).
+Key engineering rules (honest telemetry, tested changes, `-j 1` builds on
+low-memory hosts) are summarized in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## 21. License
 

@@ -4,7 +4,7 @@ All notable changes to ZOE are recorded here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/) once a first tagged release
 exists. Entries before the first tag are reconstructed from the project's
-phase reports and Git history.
+development records and Git history.
 
 ## [Unreleased]
 
@@ -16,7 +16,7 @@ phase reports and Git history.
 
 ## [0.1.0] — not yet tagged (development snapshot)
 
-State at the pre-release freeze (2026-12-14), from phase reports:
+State at the pre-release freeze (2026-12-14), from development records:
 
 ### Added
 

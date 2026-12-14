@@ -1,10 +1,10 @@
 # ZOE Architecture
 
 This document describes the implementation as it exists in this repository.
-Historical phase reports under `docs/implementation/` are evidence records
-from the development host; where they conflict with current code, the code
-and this document win, and the conflicts are listed under
-[Documentation debt](#documentation-debt).
+Status claims below are distilled from the project's recorded development
+measurements on the development host. Where older development documents
+conflict with current code, the code and this document win; known stale
+claims are listed under [Documentation debt](#documentation-debt).
 
 ## Module map
 
@@ -83,31 +83,31 @@ Admin routes are loopback-guarded; the server binds loopback by default.
 
 | Feature | Status | Evidence |
 |---|---|---|
-| GGUF parsing v2/v3 | Verified (Qwen2 scope) | synthetic + corruption-class tests; real 0.5B inventory in Phase-3 report |
-| Tensor streaming (0.5B) | Verified | Phase-4 trace: byte-identical greedy output vs native, ~2.12 GB disk reads, peak resident ~199 MB @ ctx 1024 |
-| Multi-shard >1B streaming | Experimental / blocked | Phase-5 report: blocked ~130 s/1800 s by memory pressure; 0 engine errors |
+| GGUF parsing v2/v3 | Verified (Qwen2 scope) | synthetic + corruption-class tests; real 0.5B inventory in development records |
+| Tensor streaming (0.5B) | Verified | Phase-4 development trace: byte-identical greedy output vs native, ~2.12 GB disk reads, peak resident ~199 MB @ ctx 1024 |
+| Multi-shard >1B streaming | Experimental / blocked | Phase-5 development records: blocked ~130 s/1800 s by memory pressure; 0 engine errors |
 | Memory residency cache | Verified (components) | LRU/byte-accounting tests; live residency-integrity test (ignored, needs model) |
-| KV cache | Verified @0.5B, ctx ≤1024 soaks | budget unit tests; cross-request isolation live test; Phase-3 3600 s soak |
+| KV cache | Verified @0.5B, ctx ≤1024 soaks | budget unit tests; cross-request isolation live test; 3600 s development soak |
 | Tokenizer / chat templates | Implemented, not fully verified | delegated to llama.cpp; live prompt/token counts only; no dedicated unit tests |
 | Sampler | Greedy verified; stochastic unverified | determinism ×3 (native greedy); no seeded-distribution tests |
 | Model registry | Verified (basic) | API + import-policy tests |
 | HF integration | Implemented, unverified | no automated tests; no recorded live download in reports |
 | OpenAI-compatible API | Verified (subset) | 21 API tests; 1464-request soak 100% HTTP 200 |
 | CPU feature detection | Verified (test host) | runtime CPUID; AVX yes, AVX2/FMA/F16C/BMI2 no on i7-2620M |
-| Native execution | Verified when libs built | live Phase-3 tests on real 0.5B; pinned b9999 AVX-only build |
+| Native execution | Verified when libs built | live development tests on real 0.5B; pinned b9999 AVX-only build |
 | Windows compat | Verified Win10/11 x86_64 MSVC | Win32 telemetry, Slint software renderer; other OSes unsupported |
-| Desktop UI | Implemented; redesign pending interactive revalidation | P3-06 real-click pass (old UI); fast UI tests for redesign; desktop revalidation blocked non-interactively in Phase 4 |
+| Desktop UI | Implemented; redesign pending interactive revalidation | earlier real-click pass (old UI); fast UI tests for redesign; desktop revalidation blocked non-interactively during development |
 | SSE streaming | Unsupported by design | explicit 400 |
 | CPU temperature | Unsupported | always `None`; UI shows unavailable |
 | 80-hour soak | Planned | plan document only; not run |
 
 ## Documentation debt
 
-Known stale claims in historical reports (kept as evidence, flagged here):
-Phase-1/2 texts describe an unavailable inference stub (superseded by
-Phases 3–5); `backend_integration.md` predates the cc-shim FFI;
-`qwen25_14b_readiness.md` predates the Phase-5 attempt; the Aurora UI is
-superseded by the solid redesign (`ui/aurora.slint` removed in the
-publication snapshot); Phase-4 §8 timing pair (16.4 s streaming vs 108.8 s
-native) is a single run and explicitly not a general claim. ADR-0001's
-English-only UI rationale predates the shipped ar/en catalogue.
+Known stale claims in older development documents (not shipped with this
+repository; summarized here so readers are not misled): early texts
+describe an unavailable inference stub (superseded by later runtime work);
+an early backend-integration note predates the cc-shim FFI; an early 14B
+readiness note predates the Phase-5 attempt; the Aurora UI direction is
+superseded by the solid redesign; one Phase-4 timing pair (16.4 s streaming
+vs 108.8 s native) is a single run and explicitly not a general claim. An
+early ADR's English-only UI rationale predates the shipped ar/en catalogue.
