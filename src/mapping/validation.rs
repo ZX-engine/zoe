@@ -31,6 +31,7 @@ impl ExecutionMapValidator {
         }
 
         let mut shard_sizes: BTreeMap<usize, u64> = BTreeMap::new();
+        let mut shard_offsets: BTreeMap<usize, u64> = BTreeMap::new();
         for (expected, shard) in map.storage_shards.iter().enumerate() {
             if shard.shard_index != expected {
                 return Err(ZoeError::InvalidExecutionMap(format!(
@@ -41,6 +42,22 @@ impl ExecutionMapValidator {
             if shard.path.trim().is_empty() {
                 return Err(ZoeError::InvalidExecutionMap(format!(
                     "storage shard {} has an empty path",
+                    shard.shard_index
+                )));
+            }
+            // Old maps predate per-shard data offsets and store the boundary
+            // only at map level.
+            let data_offset = if shard.data_offset == 0 {
+                map.data_offset
+            } else {
+                shard.data_offset
+            };
+            if shard_offsets
+                .insert(shard.shard_index, data_offset)
+                .is_some()
+            {
+                return Err(ZoeError::InvalidExecutionMap(format!(
+                    "duplicate storage shard index {}",
                     shard.shard_index
                 )));
             }
@@ -66,11 +83,13 @@ impl ExecutionMapValidator {
                 map.total_weight_bytes, total_shard_bytes
             )));
         }
-        if map.data_offset.checked_add(total_shard_bytes).is_none() {
-            return Err(ZoeError::InvalidExecutionMap(format!(
-                "data offset {} plus storage shard bytes {} overflows u64",
-                map.data_offset, total_shard_bytes
-            )));
+        if let Some(first_offset) = shard_offsets.get(&0) {
+            if *first_offset != map.data_offset {
+                return Err(ZoeError::InvalidExecutionMap(format!(
+                    "map data offset {} does not match first storage shard offset {}",
+                    map.data_offset, first_offset
+                )));
+            }
         }
 
         let mut tensor_names: HashSet<&str> = HashSet::new();

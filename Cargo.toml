@@ -25,7 +25,10 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 thiserror = "2.0"
 
 # Desktop Administrative UI (Software Rendering)
-slint = { version = "1.19.0", default-features = false, features = ["std", "backend-winit", "renderer-software", "compat-1-2"] }
+slint = { version = "1.19.0", default-features = false, features = ["std", "backend-winit", "renderer-software", "compat-1-2", "raw-window-handle-06"] }
+# Raw window handle, used to reach the native window handle of the Slint window
+# so the Windows title bar can be tinted to match the application theme.
+raw-window-handle-06 = { package = "raw-window-handle", version = "0.6" }
 
 # Windows Native Telemetry
 windows-sys = { version = "0.59.0", features = [
@@ -37,7 +40,9 @@ windows-sys = { version = "0.59.0", features = [
     "Win32_System_IO",
     "Win32_Security",
     "Win32_Foundation",
-    "Win32_Networking_WinHttp"
+    "Win32_Networking_WinHttp",
+    "Win32_Graphics_Dwm",
+    "Win32_System_Registry"
 ] }
 
 # Binary Format & Hashing Utilities
@@ -53,8 +58,13 @@ cc = "1.11"
 http-body-util = "0.1"
 
 [profile.dev]
+# The interface generates a large amount of Slint code. Debug information and
+# the incremental state for that code do not fit on the test machine, so the
+# development profile keeps the symbols out and does not keep the incremental
+# state. The release profile stays as it is.
 opt-level = 0
-debug = true
+debug = 0
+incremental = false
 codegen-units = 1
 panic = "unwind"
 

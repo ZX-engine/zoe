@@ -1,9 +1,9 @@
 use crate::core::{Result, ZoeError};
 use crate::hardware::HardwareSnapshot;
+use crate::hf::HfDownloader;
 use crate::inference::BackendLifecycle;
 use crate::mapping::ModelExecutionMap;
 use crate::memory::{MemoryBudget, MemoryTelemetryService, RuntimeMemorySnapshot};
-use crate::hf::HfDownloader;
 use crate::model::ModelRegistry;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

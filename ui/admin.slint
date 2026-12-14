@@ -1,460 +1,619 @@
-import { Button, CheckBox, VerticalBox, HorizontalBox, TabWidget, LineEdit, ScrollView } from "std-widgets.slint";
-import { AuroraBackground } from "aurora.slint";
 import { Tokens } from "theme.slint";
-import { Icon } from "icons.slint";
-import { GlassPanel, PrimaryButton } from "components.slint";
+import { IconButton, NavItem, StatusPill } from "components.slint";
+import { UiStrings } from "strings.slint";
+import { RuntimeView } from "view.slint";
+import { ModelEntry } from "model_entry.slint";
+import { HfFile, HfRepo, HfTransfer } from "hf.slint";
+
+// The design tokens are re-exported from the main file, so the palette is part
+// of the public interface of the window: the controller can switch the theme
+// and the reading direction at run time, and every component follows.
+export { Tokens } from "theme.slint";
+import {
+    AiTestScreen,
+    ApiScreen,
+    MemoryScreen,
+    ModelsScreen,
+    OverviewScreen,
+    PerformanceScreen,
+    SettingsScreen,
+} from "screens.slint";
+
+// ZOE — application shell.
+//
+// The navigation column and the content area share one window background.
+// There is no border, no separator line and no floating panel between them:
+// the structure is created by typography, spacing and the soft highlight that
+// marks the active entry.
+//
+// The window keeps the native Windows frame. The minimise, maximise, restore,
+// close, drag and resize behaviour therefore stays exactly as Windows defines
+// it, and the operating system draws the title bar. The controller matches the
+// title bar to the current theme through the Desktop Window Manager, so the
+// chrome and the interface read as one product.
+
+// ---------------------------------------------------------------------------
+// Navigation column
+// ---------------------------------------------------------------------------
+
+component NavColumn inherits Rectangle {
+    in property <UiStrings> strings;
+    in property <RuntimeView> view;
+    in-out property <int> active-page: 0;
+    in property <bool> compact: false;
+    callback navigate(int);
+
+    VerticalLayout {
+        padding-left: Tokens.sp_xl;
+        padding-right: Tokens.sp_xl;
+        padding-top: Tokens.sp_lg;
+        padding-bottom: Tokens.sp_xl;
+        spacing: 2px;
+
+        // A little more air above the first entry, so the column reads as a
+        // list rather than as a block of buttons. The spacer never grows.
+        Rectangle {
+            min-height: Tokens.sp_md;
+            max-height: Tokens.sp_md;
+            vertical-stretch: 0;
+        }
+
+        NavItem {
+            icon: "overview";
+            label: root.strings.nav_overview;
+            active: root.active-page == 0;
+            compact: root.compact;
+            clicked => {
+                root.navigate(0);
+            }
+        }
+        NavItem {
+            icon: "models";
+            label: root.strings.nav_models;
+            active: root.active-page == 1;
+            compact: root.compact;
+            clicked => {
+                root.navigate(1);
+            }
+        }
+        NavItem {
+            icon: "ai-test";
+            label: root.strings.nav_ai_test;
+            active: root.active-page == 2;
+            compact: root.compact;
+            clicked => {
+                root.navigate(2);
+            }
+        }
+        NavItem {
+            icon: "performance";
+            label: root.strings.nav_performance;
+            active: root.active-page == 3;
+            compact: root.compact;
+            clicked => {
+                root.navigate(3);
+            }
+        }
+        NavItem {
+            icon: "memory";
+            label: root.strings.nav_memory;
+            active: root.active-page == 4;
+            compact: root.compact;
+            clicked => {
+                root.navigate(4);
+            }
+        }
+        NavItem {
+            icon: "api";
+            label: root.strings.nav_api;
+            active: root.active-page == 5;
+            compact: root.compact;
+            clicked => {
+                root.navigate(5);
+            }
+        }
+        NavItem {
+            icon: "settings";
+            label: root.strings.nav_settings;
+            active: root.active-page == 6;
+            compact: root.compact;
+            clicked => {
+                root.navigate(6);
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+        }
+
+        // Runtime state, pinned to the bottom of the column.
+        if !root.compact: Rectangle {
+                min-height: 92px;
+                max-height: 92px;
+                vertical-stretch: 0;
+                border-radius: Tokens.r_md;
+                background: Tokens.surface;
+                border-width: 1px;
+                border-color: Tokens.divider_subtle;
+
+                VerticalLayout {
+                    padding: Tokens.sp_lg;
+                    spacing: Tokens.sp_sm;
+
+                    Text {
+                        text: root.strings.topbar_runtime;
+                        color: Tokens.text_muted;
+                        font-size: Tokens.fs_meta;
+                        font-weight: Tokens.weight_medium;
+                        letter-spacing: Tokens.track_label;
+                        horizontal-alignment: start;
+                    }
+
+                    StatusPill {
+                        label: root.view.runtime_state;
+                        tone: root.view.runtime_tone;
+                    }
+
+                    Text {
+                        text: root.view.active_model;
+                        color: Tokens.text_secondary;
+                        font-size: Tokens.fs_meta;
+                        wrap: word-wrap;
+                        horizontal-alignment: start;
+                    }
+                }
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Header
+// ---------------------------------------------------------------------------
+
+component HeaderLeading inherits Rectangle {
+    in property <UiStrings> strings;
+    in property <string> page-title: "";
+
+    HorizontalLayout {
+        spacing: Tokens.sp_lg;
+        alignment: start;
+        cross-axis-alignment: center;
+
+        Text {
+            text: root.strings.app_name;
+            color: Tokens.text_primary;
+            font-size: Tokens.fs_app_title;
+            font-weight: Tokens.weight_semibold;
+            letter-spacing: Tokens.track_heading;
+            vertical-alignment: center;
+            horizontal-alignment: start;
+        }
+
+        Text {
+            text: root.page-title;
+            color: Tokens.text_muted;
+            font-size: Tokens.fs_meta;
+            vertical-alignment: center;
+            horizontal-alignment: start;
+        }
+    }
+}
+
+component HeaderTrailing inherits Rectangle {
+    in property <UiStrings> strings;
+    in property <RuntimeView> view;
+    callback refresh();
+    callback toggle-theme();
+    callback toggle-language();
+
+    row := HorizontalLayout {
+        spacing: Tokens.sp_sm;
+        alignment: end;
+        cross-axis-alignment: center;
+
+        // The label of the control under the pointer.
+        Text {
+            text: theme-button.hovered ? theme-button.tooltip
+                : language-button.hovered ? language-button.tooltip
+                : refresh-button.hovered ? refresh-button.tooltip
+                : "";
+            color: Tokens.text_muted;
+            font-size: Tokens.fs_meta;
+            horizontal-alignment: end;
+            vertical-alignment: center;
+        }
+
+        StatusPill {
+            label: root.view.runtime_state;
+            tone: root.view.runtime_tone;
+        }
+
+        theme-button := IconButton {
+            icon: Tokens.dark ? "sun" : "moon";
+            tooltip: root.strings.topbar_theme;
+            clicked => {
+                root.toggle-theme();
+            }
+        }
+
+        language-button := IconButton {
+            icon: "language";
+            tooltip: root.strings.topbar_language;
+            clicked => {
+                root.toggle-language();
+            }
+        }
+
+        refresh-button := IconButton {
+            icon: "refresh";
+            tooltip: root.strings.topbar_refresh;
+            clicked => {
+                root.refresh();
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Window
+// ---------------------------------------------------------------------------
+
 export component AdminWindow inherits Window {
     title: "ZOE";
     preferred-width: 1280px;
     preferred-height: 800px;
     min-width: 860px;
     min-height: 560px;
-    background: transparent;
-    default-font-size: 13px;
+    background: Tokens.background;
+    default-font-family: Tokens.font_ui;
+    default-font-size: Tokens.fs_body;
 
-    in-out property <float> aurora_phase: 0;
+    // -- Published state --------------------------------------------------
+    in property <UiStrings> strings;
+    in property <RuntimeView> view;
+    in property <[ModelEntry]> models;
+    in property <[HfRepo]> hf-repos;
+    in property <[HfFile]> hf-files;
+    in property <[HfTransfer]> hf-transfers;
+    in property <string> hf-selected-repo: "";
+    in property <string> hf-selected-file: "";
+    in property <string> hf-message: "";
+    in property <string> hf-message-tone: "neutral";
+    in property <string> hf-status: "";
+    in property <bool> hf-busy: false;
+    in-out property <string> import-path: "";
+    in property <string> import-message: "";
+    in property <string> import-message-tone: "neutral";
 
-    in-out property <string> cpu_model: "N/A";
-    in-out property <string> cpu_cores: "N/A";
-    in-out property <string> cpu_features: "N/A";
-    
-    in-out property <string> ram_total: "N/A";
-    in-out property <string> ram_available: "N/A";
-    in-out property <string> ram_used: "N/A";
-    in-out property <string> ram_load: "N/A";
-    
-    in-out property <string> disk_total: "N/A";
-    in-out property <string> disk_free: "N/A";
-    in-out property <string> storage_media: "Unknown";
-    in-out property <string> storage_disk: "N/A";
-    in-out property <string> temperature: "Temperature unavailable";
-    
-    in-out property <string> working_set_budget: "2048 MB";
-    in-out property <string> streaming_budget: "1536 MB";
-    in-out property <string> kv_cache_budget: "512 MB";
-    in-out property <string> os_reserved: "1536 MB";
-    in-out property <string> memory_pressure: "Normal";
+    // -- Interface state --------------------------------------------------
+    in-out property <int> active-page: 0;
+    /// True while the dark theme is on screen.
+    in-out property <bool> dark-theme: true;
+    /// True while the interface language is written right to left.
+    in-out property <bool> rtl-text: false;
+    in-out property <string> ai-prompt: "";
+    in-out property <string> ai-max-tokens: "128";
+    in-out property <string> ai-temperature: "0.7";
+    in-out property <bool> ai-running: false;
+    in-out property <string> memory-mode: "auto";
+    in-out property <string> memory-context: "";
+    in-out property <string> memory-resident-mib: "";
+    in-out property <string> memory-kv-mib: "";
+    in-out property <string> memory-threads: "";
+    in-out property <bool> memory-pin-head: false;
+    in-out property <bool> memory-allow-fallback: false;
+    in-out property <string> settings-theme: "dark";
+    in-out property <string> settings-language: "en";
 
-    in-out property <string> api_status: "Listening on http://127.0.0.1:8080";
-    in-out property <string> inference_status: "Native backend";
-    in-out property <string> backend_status: "Unloaded";
-    in-out property <string> loaded_model: "None";
-    in-out property <string> active_model: "None selected";
-    in-out property <int> model_count: 0;
+    // -- Derived ----------------------------------------------------------
+    /// The navigation column collapses to icons when the window is narrow.
+    ///
+    /// The value is published by the controller from the real window size.
+    /// Deriving it from the layout would create a binding loop, because the
+    /// width of the navigation column changes the width of the window.
+    in-out property <bool> compact: false;
 
-    in-out property <string> execution_mode: "Unavailable";
-    in-out property <string> execution_note: "No model is loaded.";
-    in-out property <string> stream_groups: "0";
-    in-out property <string> stream_cache: "0 / 0";
-    in-out property <string> stream_bytes: "0 B";
-    in-out property <string> stream_read_time: "0.00 s";
-    in-out property <string> stream_resident: "0 B / 0 B";
-    in-out property <string> stream_budget: "0 B";
-    in-out property <string> stream_tokens: "0";
-    in-out property <string> stream_errors: "0 / 0";
-    in-out property <string> stream_context: "N/A";
+    out property <string> page-title: root.active-page == 0 ? root.strings.overview_title
+        : root.active-page == 1 ? root.strings.models_title
+        : root.active-page == 2 ? root.strings.aitest_title
+        : root.active-page == 3 ? root.strings.perf_title
+        : root.active-page == 4 ? root.strings.memory_title
+        : root.active-page == 5 ? root.strings.api_title
+        : root.strings.settings_title;
 
-    in-out property <string> settings_mode: "auto";
-    in-out property <string> settings_context: "";
-    in-out property <string> settings_resident_mib: "256";
-    in-out property <string> settings_kv_mib: "128";
-    in-out property <string> settings_threads: "";
-    in-out property <bool> settings_pin_head: true;
-    in-out property <bool> settings_allow_fallback: false;
-    in-out property <string> settings_message: "Settings apply at the next model load.";
+    // -- Callbacks ---------------------------------------------------------
+    callback refresh-telemetry();
+    callback load-model();
+    callback unload-model();
+    callback make-active(string);
+    callback import-model(string);
+    callback apply-settings(string, string, string, string, string, bool, bool);
+    callback send-request();
+    callback cancel-request();
+    callback clear-response();
+    callback copy-response();
+    callback copy-url();
+    callback test-connection();
+    callback set-theme(string);
+    callback set-language(string);
+    callback hf-search(string);
+    callback hf-select-repo(string);
+    callback hf-select-file(string);
+    callback hf-download(string, string, string);
+    callback hf-pause(string);
+    callback hf-resume(string);
+    callback hf-cancel(string);
 
-    in-out property <string> status_log: "Runtime started. Listening for incoming connections.";
-    in-out property <string> import_input_path: "";
-    in-out property <string> import_result_message: "";
-
-    callback refresh_telemetry();
-    callback import_model(string);
-    callback load_model();
-    callback unload_model();
-    callback apply_settings(string, string, string, string, string, bool, bool);
-
-    Rectangle {
-        background: transparent;
-
-        AuroraBackground {
-            width: parent.width;
-            height: parent.height;
-            phase: root.aurora_phase;
-            intensity: 1;
-        }
-
-        VerticalBox {
-            padding: 18px;
-            spacing: 12px;
-
-        // Top Status Header
-        Rectangle {
-            background: #101A38CC;
-            border-radius: 6px;
-            height: 64px;
-
-            HorizontalBox {
-                padding: 12px;
-                alignment: space-between;
-
-                VerticalBox {
-                    alignment: center;
-                    spacing: 2px;
-                    Text {
-                        text: "ZOE Local AI Runtime & API Server";
-                        color: #ffffff;
-                        font-size: 16px;
-                        font-weight: 700;
-                    }
-                    Text {
-                        text: "Runtime telemetry, native backend & ZOE-managed weight streaming";
-                        color: #9aa0a6;
-                        font-size: 11px;
-                    }
-                }
-
-                HorizontalBox {
-                    alignment: center;
-                    spacing: 12px;
-
-                    Rectangle {
-                        background: #3c4043;
-                        border-radius: 4px;
-                        HorizontalBox {
-                            padding-left: 8px;
-                            padding-right: 8px;
-                            padding-top: 4px;
-                            padding-bottom: 4px;
-                            Text {
-                                text: root.inference_status;
-                                color: #fbbc04;
-                                font-size: 12px;
-                            }
-                        }
-                    }
-
-                    Button {
-                        text: "Refresh Telemetry";
-                        clicked => {
-                            root.refresh_telemetry();
-                        }
-                    }
-                }
-            }
-        }
-
-        // Tab views
-        TabWidget {
-            Tab {
-                title: "Live Telemetry";
-
-                VerticalBox {
-                    spacing: 12px;
-                    padding: 8px;
-
-                    // Hardware Telemetry Cards
-                    HorizontalBox {
-                        spacing: 12px;
-
-                        // CPU Card
-                        Rectangle {
-                            background: #101A38CC;
-                            border-radius: 6px;
-                            VerticalBox {
-                                padding: 12px;
-                                spacing: 6px;
-                                Text { text: "CPU HARDWARE"; color: #8ab4f8; font-weight: 700; }
-                                Text { text: "Model: " + root.cpu_model; color: #e8eaed; }
-                                Text { text: "Topology: " + root.cpu_cores; color: #e8eaed; }
-                                Text { text: "Instructions: " + root.cpu_features; color: #e8eaed; }
-                            }
-                        }
-
-                        // RAM Card
-                        Rectangle {
-                            background: #101A38CC;
-                            border-radius: 6px;
-                            VerticalBox {
-                                padding: 12px;
-                                spacing: 6px;
-                                Text { text: "PHYSICAL MEMORY (WIN32)"; color: #81c995; font-weight: 700; }
-                                Text { text: "Total RAM: " + root.ram_total; color: #e8eaed; }
-                                Text { text: "Available RAM: " + root.ram_available; color: #e8eaed; }
-                                Text { text: "Used RAM: " + root.ram_used; color: #e8eaed; }
-                                Text { text: "Memory Load: " + root.ram_load; color: #e8eaed; }
-                            }
-                        }
-
-                        // Storage Card
-                        Rectangle {
-                            background: #101A38CC;
-                            border-radius: 6px;
-                            VerticalBox {
-                                padding: 12px;
-                                spacing: 6px;
-                                Text { text: "PRIMARY STORAGE"; color: #f28b82; font-weight: 700; }
-                                Text { text: "Capacity: " + root.disk_total; color: #e8eaed; }
-                                Text { text: "Free Space: " + root.disk_free; color: #e8eaed; }
-                                Text { text: "Media: " + root.storage_media; color: #e8eaed; }
-                                Text { text: "Device: " + root.storage_disk; color: #9aa0a6; }
-                                Text { text: root.temperature; color: #9aa0a6; }
-                            }
-                        }
-                    }
-
-                    // Memory Budget Summary
-                    Rectangle {
-                        background: #101A38CC;
-                        border-radius: 6px;
-                        VerticalBox {
-                            padding: 12px;
-                            spacing: 8px;
-                            Text { text: "DYNAMIC MEMORY BUDGET ALLOCATION"; color: #c58af9; font-weight: 700; }
-                            HorizontalBox {
-                                Text { text: "Working Set Limit: " + root.working_set_budget; color: #e8eaed; }
-                                Text { text: "Weight Streaming: " + root.streaming_budget; color: #e8eaed; }
-                                Text { text: "KV Cache Budget: " + root.kv_cache_budget; color: #e8eaed; }
-                                Text { text: "OS Safety Reserve: " + root.os_reserved; color: #e8eaed; }
-                                Text { text: "Pressure: " + root.memory_pressure; color: #81c995; font-weight: 700; }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Tab {
-                title: "Model Management";
-
-                VerticalBox {
-                    spacing: 12px;
-                    padding: 8px;
-
-                    Rectangle {
-                        background: #101A38CC;
-                        border-radius: 6px;
-                        VerticalBox {
-                            padding: 12px;
-                            spacing: 8px;
-                            Text { text: "REGISTERED MODELS"; color: #8ab4f8; font-weight: 700; }
-                            Text { text: "Active Model: " + root.active_model; color: #ffffff; }
-                            Text { text: "Loaded Model: " + root.loaded_model; color: #ffffff; }
-                            Text { text: "Backend Status: " + root.backend_status; color: #fbbc04; }
-                            Text { text: "Models in Registry: " + root.model_count; color: #9aa0a6; }
-                            HorizontalBox {
-                                spacing: 8px;
-                                Button {
-                                    text: "Load Model";
-                                    clicked => {
-                                        root.load_model();
-                                    }
-                                }
-                                Button {
-                                    text: "Unload Model";
-                                    clicked => {
-                                        root.unload_model();
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Rectangle {
-                        background: #101A38CC;
-                        border-radius: 6px;
-                        VerticalBox {
-                            padding: 12px;
-                            spacing: 8px;
-                            Text { text: "IMPORT & INSPECT LOCAL GGUF MODEL"; color: #8ab4f8; font-weight: 700; }
-                            Text { text: "Specify the absolute path of a local .gguf model file:"; color: #9aa0a6; font-size: 11px; }
-                            
-                            HorizontalBox {
-                                spacing: 8px;
-                                path_input := LineEdit {
-                                    placeholder-text: "C:\\path\\to\\model.gguf";
-                                    text <=> root.import_input_path;
-                                }
-                                Button {
-                                    text: "Inspect & Import";
-                                    clicked => {
-                                        root.import_model(path_input.text);
-                                    }
-                                }
-                            }
-
-                            if root.import_result_message != "": Text {
-                                text: root.import_result_message;
-                                color: #81c995;
-                            }
-                        }
-                    }
-                }
-            }
-
-            Tab {
-                title: "Runtime & Streaming";
-
-                ScrollView {
-                    VerticalBox {
-                        spacing: 12px;
-                        padding: 8px;
-
-                        Rectangle {
-                            background: #101A38CC;
-                            border-radius: 6px;
-                            VerticalBox {
-                                padding: 12px;
-                                spacing: 6px;
-                                Text { text: "ACTUAL EXECUTION PATH"; color: #8ab4f8; font-weight: 700; }
-                                Text { text: "Mode: " + root.execution_mode; color: #81c995; font-weight: 700; }
-                                Text { text: root.execution_note; color: #e8eaed; wrap: word-wrap; }
-                                Text { text: "Backend: " + root.backend_status; color: #fbbc04; }
-                                Text { text: "Loaded Model: " + root.loaded_model; color: #e8eaed; }
-                            }
-                        }
-
-                        Rectangle {
-                            background: #101A38CC;
-                            border-radius: 6px;
-                            VerticalBox {
-                                padding: 12px;
-                                spacing: 6px;
-                                Text { text: "ZOE-MANAGED STREAMING COUNTERS"; color: #c58af9; font-weight: 700; }
-                                HorizontalBox {
-                                    spacing: 18px;
-                                    Text { text: "Groups loaded: " + root.stream_groups; color: #e8eaed; }
-                                    Text { text: "Cache hits/misses: " + root.stream_cache; color: #e8eaed; }
-                                    Text { text: "Tokens: " + root.stream_tokens; color: #e8eaed; }
-                                }
-                                HorizontalBox {
-                                    spacing: 18px;
-                                    Text { text: "Bytes read: " + root.stream_bytes; color: #e8eaed; }
-                                    Text { text: "Read time: " + root.stream_read_time; color: #e8eaed; }
-                                    Text { text: "Errors (read/exec): " + root.stream_errors; color: #e8eaed; }
-                                }
-                                HorizontalBox {
-                                    spacing: 18px;
-                                    Text { text: "Resident/peak: " + root.stream_resident; color: #e8eaed; }
-                                    Text { text: "Budget: " + root.stream_budget; color: #e8eaed; }
-                                    Text { text: "Effective context: " + root.stream_context; color: #e8eaed; }
-                                }
-                                Text { text: "Counters come from the streaming executor; they stay empty when native mmap is active."; color: #9aa0a6; font-size: 11px; }
-                            }
-                        }
-
-                        Rectangle {
-                            background: #101A38CC;
-                            border-radius: 6px;
-                            VerticalBox {
-                                padding: 12px;
-                                spacing: 8px;
-                                Text { text: "BACKEND SETTINGS (NEXT LOAD)"; color: #8ab4f8; font-weight: 700; }
-                                HorizontalBox {
-                                    spacing: 8px;
-                                    Text { text: "Mode (auto / native_mmap / streaming):"; color: #9aa0a6; }
-                                    mode_edit := LineEdit {
-                                        text <=> root.settings_mode;
-                                    }
-                                }
-                                HorizontalBox {
-                                    spacing: 8px;
-                                    Text { text: "Context (blank = model):"; color: #9aa0a6; }
-                                    context_edit := LineEdit {
-                                        text <=> root.settings_context;
-                                    }
-                                }
-                                HorizontalBox {
-                                    spacing: 8px;
-                                    Text { text: "Resident budget (MiB):"; color: #9aa0a6; }
-                                    resident_edit := LineEdit {
-                                        text <=> root.settings_resident_mib;
-                                    }
-                                    Text { text: "KV budget (MiB):"; color: #9aa0a6; }
-                                    kv_edit := LineEdit {
-                                        text <=> root.settings_kv_mib;
-                                    }
-                                }
-                                HorizontalBox {
-                                    spacing: 8px;
-                                    Text { text: "Threads (blank = runtime):"; color: #9aa0a6; }
-                                    threads_edit := LineEdit {
-                                        text <=> root.settings_threads;
-                                    }
-                                }
-                                CheckBox {
-                                    text: "Pin output head in the resident cache";
-                                    checked <=> root.settings_pin_head;
-                                }
-                                CheckBox {
-                                    text: "Allow non-silent fallback to native mmap";
-                                    checked <=> root.settings_allow_fallback;
-                                }
-                                HorizontalBox {
-                                    spacing: 8px;
-                                    Button {
-                                        text: "Apply Settings";
-                                        clicked => {
-                                            root.apply_settings(
-                                                mode_edit.text,
-                                                context_edit.text,
-                                                resident_edit.text,
-                                                kv_edit.text,
-                                                threads_edit.text,
-                                                root.settings_pin_head,
-                                                root.settings_allow_fallback
-                                            );
-                                        }
-                                    }
-                                    Text { text: root.settings_message; color: #fbbc04; wrap: word-wrap; }
-                                }
-                                Text { text: "Settings are validated and saved atomically; changing them requires an unloaded model."; color: #9aa0a6; font-size: 11px; }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Tab {
-                title: "Server & API";
-
-                VerticalBox {
-                    spacing: 12px;
-                    padding: 8px;
-
-                    Rectangle {
-                        background: #101A38CC;
-                        border-radius: 6px;
-                        VerticalBox {
-                            padding: 12px;
-                            spacing: 8px;
-                            Text { text: "LOCAL API ENDPOINTS"; color: #8ab4f8; font-weight: 700; }
-                            Text { text: "Status: " + root.api_status; color: #81c995; }
-                            Text { text: "OpenAI Compatibility: GET /v1/models, POST /v1/chat/completions"; color: #e8eaed; }
-                            Text { text: "Administrative Telemetry: GET /health, GET /api/telemetry, GET /api/status, GET /metrics"; color: #e8eaed; }
-                            Text { text: "Model Control: POST /api/models/{id}/load, POST /api/runtime/unload"; color: #e8eaed; }
-                            Text { text: "Note: chat completions returns 503 model_not_loaded until a model is loaded, and 503 inference_unavailable if the native backend is missing."; color: #fbbc04; font-size: 11px; }
-                        }
-                    }
-
-                    Rectangle {
-                        background: #101A38CC;
-                        border-radius: 6px;
-                        VerticalBox {
-                            padding: 12px;
-                            spacing: 8px;
-                            Text { text: "RUNTIME LOG"; color: #8ab4f8; font-weight: 700; }
-                            ScrollView {
-                                height: 120px;
-                                Text {
-                                    text: root.status_log;
-                                    color: #9aa0a6;
-                                    wrap: word-wrap;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    // The theme and the reading direction live in the design tokens. The
+    // shell owns them, so every component picks the current palette up
+    // without knowing anything about the preference that produced it.
+    callback apply-theme(bool, bool);
+    apply-theme(dark, rtl) => {
+        Tokens.dark = dark;
+        Tokens.rtl = rtl;
     }
+
+    // ------------------------------------------------------------------
+    // Layout
+    // ------------------------------------------------------------------
+    VerticalLayout {
+        spacing: 0;
+        // The position is stated so the window keeps its size from the window
+        // manager instead of from the layout. Without it the width of the
+        // window would depend on the layout, and the layout on the width of
+        // the window.
+        x: 0;
+        y: 0;
+
+        Rectangle {
+            min-height: Tokens.header;
+            max-height: Tokens.header;
+            background: transparent;
+
+            if !Tokens.rtl: HorizontalLayout {
+                    padding-left: Tokens.content_padding;
+                    padding-right: Tokens.content_padding;
+                    spacing: Tokens.sp_lg;
+                    alignment: start;
+                    cross-axis-alignment: center;
+
+                    HeaderLeading {
+                        strings: root.strings;
+                        page-title: root.page-title;
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+
+                    HeaderTrailing {
+                        strings: root.strings;
+                        view: root.view;
+                        refresh => {
+                            root.refresh-telemetry();
+                        }
+                        toggle-theme => {
+                            root.set-theme(Tokens.dark ? "light" : "dark");
+                        }
+                        toggle-language => {
+                            root.set-language(Tokens.rtl ? "en" : "ar");
+                        }
+                    }
+                }
+
+            if Tokens.rtl: HorizontalLayout {
+                    padding-left: Tokens.content_padding;
+                    padding-right: Tokens.content_padding;
+                    spacing: Tokens.sp_lg;
+                    alignment: start;
+                    cross-axis-alignment: center;
+
+                    HeaderTrailing {
+                        strings: root.strings;
+                        view: root.view;
+                        refresh => {
+                            root.refresh-telemetry();
+                        }
+                        toggle-theme => {
+                            root.set-theme(Tokens.dark ? "light" : "dark");
+                        }
+                        toggle-language => {
+                            root.set-language(Tokens.rtl ? "en" : "ar");
+                        }
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+
+                    HeaderLeading {
+                        strings: root.strings;
+                        page-title: root.page-title;
+                    }
+                }
+        }
+
+        HorizontalLayout {
+            spacing: 0;
+            alignment: start;
+
+            if !Tokens.rtl: NavColumn {
+                    width: root.compact ? Tokens.nav_compact : Tokens.nav_expanded;
+                    height: root.height - Tokens.header;
+                    strings: root.strings;
+                    view: root.view;
+                    active-page <=> root.active-page;
+                    compact: root.compact;
+                    navigate(index) => {
+                        root.active-page = index;
+                    }
+                }
+
+            Rectangle {
+                width: root.width - (root.compact ? Tokens.nav_compact : Tokens.nav_expanded);
+                height: root.height - Tokens.header;
+                background: transparent;
+
+                if root.active-page == 0: OverviewScreen {
+                        width: parent.width;
+                        height: parent.height;
+                        strings: root.strings;
+                        view: root.view;
+                        compact: root.compact;
+                        load-model => {
+                            root.load-model();
+                        }
+                        unload-model => {
+                            root.unload-model();
+                        }
+                        navigate(index) => {
+                            root.active-page = index;
+                        }
+                    }
+
+                if root.active-page == 1: ModelsScreen {
+                        width: parent.width;
+                        height: parent.height;
+                        strings: root.strings;
+                        view: root.view;
+                        models: root.models;
+                        hf-repos: root.hf-repos;
+                        hf-files: root.hf-files;
+                        hf-transfers: root.hf-transfers;
+                        hf-selected-repo: root.hf-selected-repo;
+                        hf-selected-file: root.hf-selected-file;
+                        hf-message: root.hf-message;
+                        hf-message-tone: root.hf-message-tone;
+                        hf-status: root.hf-status;
+                        hf-busy: root.hf-busy;
+                        import-path <=> root.import-path;
+                        import-message: root.import-message;
+                        import-message-tone: root.import-message-tone;
+                        import-model(path) => {
+                            root.import-model(path);
+                        }
+                        load-model => {
+                            root.load-model();
+                        }
+                        unload-model => {
+                            root.unload-model();
+                        }
+                        make-active(id) => {
+                            root.make-active(id);
+                        }
+                        hf-search(query) => {
+                            root.hf-search(query);
+                        }
+                        hf-select-repo(repo) => {
+                            root.hf-select-repo(repo);
+                        }
+                        hf-select-file(file) => {
+                            root.hf-select-file(file);
+                        }
+                        hf-download(repo, file, destination) => {
+                            root.hf-download(repo, file, destination);
+                        }
+                        hf-pause(id) => {
+                            root.hf-pause(id);
+                        }
+                        hf-resume(id) => {
+                            root.hf-resume(id);
+                        }
+                        hf-cancel(id) => {
+                            root.hf-cancel(id);
+                        }
+                    }
+
+                if root.active-page == 2: AiTestScreen {
+                        width: parent.width;
+                        height: parent.height;
+                        strings: root.strings;
+                        view: root.view;
+                        prompt <=> root.ai-prompt;
+                        max-tokens <=> root.ai-max-tokens;
+                        temperature <=> root.ai-temperature;
+                        running: root.ai-running;
+                        send => {
+                            root.send-request();
+                        }
+                        cancel => {
+                            root.cancel-request();
+                        }
+                        clear => {
+                            root.clear-response();
+                        }
+                        copy-response => {
+                            root.copy-response();
+                        }
+                    }
+
+                if root.active-page == 3: PerformanceScreen {
+                        width: parent.width;
+                        height: parent.height;
+                        strings: root.strings;
+                        view: root.view;
+                    }
+
+                if root.active-page == 4: MemoryScreen {
+                        width: parent.width;
+                        height: parent.height;
+                        strings: root.strings;
+                        view: root.view;
+                        mode <=> root.memory-mode;
+                        context <=> root.memory-context;
+                        resident-mib <=> root.memory-resident-mib;
+                        kv-mib <=> root.memory-kv-mib;
+                        threads <=> root.memory-threads;
+                        pin-head <=> root.memory-pin-head;
+                        allow-fallback <=> root.memory-allow-fallback;
+                        apply-settings(mode, context, resident, kv, threads, pin, fallback) => {
+                            root.apply-settings(mode, context, resident, kv, threads, pin, fallback);
+                        }
+                    }
+
+                if root.active-page == 5: ApiScreen {
+                        width: parent.width;
+                        height: parent.height;
+                        strings: root.strings;
+                        view: root.view;
+                        test-connection => {
+                            root.test-connection();
+                        }
+                        copy-url => {
+                            root.copy-url();
+                        }
+                    }
+
+                if root.active-page == 6: SettingsScreen {
+                        width: parent.width;
+                        height: parent.height;
+                        strings: root.strings;
+                        view: root.view;
+                        theme-choice <=> root.settings-theme;
+                        language-choice <=> root.settings-language;
+                        theme-changed(theme) => {
+                            root.set-theme(theme);
+                        }
+                        language-changed(language) => {
+                            root.set-language(language);
+                        }
+                        navigate(index) => {
+                            root.active-page = index;
+                        }
+                    }
+            }
+
+            if Tokens.rtl: NavColumn {
+                    width: root.compact ? Tokens.nav_compact : Tokens.nav_expanded;
+                    height: root.height - Tokens.header;
+                    strings: root.strings;
+                    view: root.view;
+                    active-page <=> root.active-page;
+                    compact: root.compact;
+                    navigate(index) => {
+                        root.active-page = index;
+                    }
+                }
+        }
     }
 }

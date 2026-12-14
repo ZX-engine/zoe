@@ -31,7 +31,9 @@ fn parse_url(url: &str) -> Result<UrlParts> {
         None => (rest, "/".to_string()),
     };
     let (host, port) = if let Some((h, p)) = hostport.split_once(':') {
-        let port: u16 = p.parse().map_err(|_| ZoeError::Validation("bad port".into()))?;
+        let port: u16 = p
+            .parse()
+            .map_err(|_| ZoeError::Validation("bad port".into()))?;
         (h.to_string(), port)
     } else {
         (hostport.to_string(), if secure { 443 } else { 80 })
@@ -45,7 +47,10 @@ fn parse_url(url: &str) -> Result<UrlParts> {
 }
 
 fn to_wide(s: &str) -> Vec<u16> {
-    OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+    OsStr::new(s)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
 }
 
 /// Perform a GET request and return the response body as a string.
@@ -70,11 +75,7 @@ pub fn http_get(url: &str, token: Option<&str>) -> Result<String> {
             WinHttpCloseHandle(session);
             return Err(ZoeError::Network("WinHttpConnect failed".into()));
         }
-        let flags = if parts.secure {
-            WINHTTP_FLAG_SECURE
-        } else {
-            0
-        };
+        let flags = if parts.secure { WINHTTP_FLAG_SECURE } else { 0 };
         let request = WinHttpOpenRequest(
             connect,
             to_wide("GET").as_ptr(),
@@ -101,15 +102,8 @@ pub fn http_get(url: &str, token: Option<&str>) -> Result<String> {
             );
         }
 
-        let send_ok = WinHttpSendRequest(
-            request,
-            std::ptr::null(),
-            0,
-            std::ptr::null_mut(),
-            0,
-            0,
-            0,
-        );
+        let send_ok =
+            WinHttpSendRequest(request, std::ptr::null(), 0, std::ptr::null_mut(), 0, 0, 0);
         if send_ok == 0 {
             let _ = WinHttpCloseHandle(request);
             let _ = WinHttpCloseHandle(connect);
@@ -128,7 +122,7 @@ pub fn http_get(url: &str, token: Option<&str>) -> Result<String> {
         let mut len = std::mem::size_of::<u32>() as u32;
         WinHttpQueryHeaders(
             request,
-            WINHTTP_QUERY_STATUS_CODE | 0x00020000, // WINHTTP_QUERY_FLAG_NUMBER
+            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
             std::ptr::null(),
             &mut status as *mut _ as *mut _,
             &mut len,
@@ -146,7 +140,13 @@ pub fn http_get(url: &str, token: Option<&str>) -> Result<String> {
         let mut buf = [0u8; 65536];
         loop {
             let mut read: u32 = 0;
-            if WinHttpReadData(request, buf.as_mut_ptr().cast(), buf.len() as u32, &mut read) == 0 {
+            if WinHttpReadData(
+                request,
+                buf.as_mut_ptr().cast(),
+                buf.len() as u32,
+                &mut read,
+            ) == 0
+            {
                 break;
             }
             if read == 0 {
@@ -197,11 +197,7 @@ pub fn download_file(
             WinHttpCloseHandle(session);
             return Err(ZoeError::Network("WinHttpConnect failed".into()));
         }
-        let flags = if parts.secure {
-            WINHTTP_FLAG_SECURE
-        } else {
-            0
-        };
+        let flags = if parts.secure { WINHTTP_FLAG_SECURE } else { 0 };
         let request = WinHttpOpenRequest(
             connect,
             to_wide("GET").as_ptr(),
@@ -239,16 +235,7 @@ pub fn download_file(
             );
         }
 
-        if WinHttpSendRequest(
-            request,
-            std::ptr::null(),
-            0,
-            std::ptr::null_mut(),
-            0,
-            0,
-            0,
-        ) == 0
-        {
+        if WinHttpSendRequest(request, std::ptr::null(), 0, std::ptr::null_mut(), 0, 0, 0) == 0 {
             let _ = WinHttpCloseHandle(request);
             let _ = WinHttpCloseHandle(connect);
             let _ = WinHttpCloseHandle(session);
@@ -340,7 +327,13 @@ pub fn download_file(
                 return Err(ZoeError::Cancelled("download cancelled".into()));
             }
             let mut read: u32 = 0;
-            if WinHttpReadData(request, buf.as_mut_ptr().cast(), buf.len() as u32, &mut read) == 0 {
+            if WinHttpReadData(
+                request,
+                buf.as_mut_ptr().cast(),
+                buf.len() as u32,
+                &mut read,
+            ) == 0
+            {
                 break;
             }
             if read == 0 {

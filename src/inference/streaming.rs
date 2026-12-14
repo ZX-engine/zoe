@@ -234,6 +234,7 @@ struct PlanTensor {
 }
 
 struct PlanRun {
+    shard_index: usize,
     file_offset: u64,
     len: u64,
     buffer_offset: u64,
@@ -247,6 +248,7 @@ struct GroupPlan {
 }
 
 struct EmbeddingPlan {
+    shard_index: usize,
     file_offset: u64,
     row_size: u64,
     n_vocab: u64,
@@ -277,7 +279,7 @@ struct CachedGroup {
 pub struct StreamingModel {
     handle: *mut ZoeStream,
     path: String,
-    file: File,
+    files: Vec<File>,
     info: StreamingInfo,
     plan: StreamingPlan,
     embedding: EmbeddingPlan,
@@ -300,67 +302,118 @@ unsafe impl Sync for StreamingModel {}
 impl StreamingModel {
     pub fn load(map: &ModelExecutionMap, config: &StreamingConfig) -> Result<Self> {
         config.validate()?;
-        if map.storage_shards.len() != 1 {
-            return Err(ZoeError::InferenceUnavailable(
-                "ZOE streaming currently requires a single-file GGUF".into(),
+        if map.storage_shards.is_empty() {
+            return Err(ZoeError::Validation(
+                "ZOE streaming requires at least one storage shard".into(),
             ));
         }
         let path = map.storage_shards[0].path.clone();
-        if !Path::new(&path).is_file() {
-            return Err(ZoeError::ModelNotFound(path));
+
+        // Open and verify every shard before any native handle exists. Only
+        // the first shard carries architecture metadata in a split GGUF; the
+        // remaining shards are checked through their split headers and tensor
+        // inventory.
+        let mut summaries: Vec<GgufFileSummary> = Vec::with_capacity(map.storage_shards.len());
+        let mut shard_data_offsets: Vec<u64> = Vec::with_capacity(map.storage_shards.len());
+        let mut files: Vec<File> = Vec::with_capacity(map.storage_shards.len());
+        for (index, shard) in map.storage_shards.iter().enumerate() {
+            if shard.shard_index != index {
+                return Err(ZoeError::Validation(format!(
+                    "storage shard index mismatch: expected {index}, found {}",
+                    shard.shard_index
+                )));
+            }
+            if !Path::new(&shard.path).is_file() {
+                return Err(ZoeError::ModelNotFound(shard.path.clone()));
+            }
+            let mut reader = GgufReader::open(&shard.path)?;
+            let summary = reader.inspect_summary()?;
+
+            // Maps written before split-shard support store only the
+            // map-level data offset.
+            let shard_offset = if shard.data_offset == 0 {
+                map.data_offset
+            } else {
+                shard.data_offset
+            };
+            if shard_offset != summary.data_offset {
+                return Err(ZoeError::Validation(format!(
+                    "execution map data offset {shard_offset} does not match shard {index} \
+                     GGUF data offset {}; regenerate the execution map",
+                    summary.data_offset
+                )));
+            }
+            if shard.size_bytes != summary.total_tensor_bytes {
+                return Err(ZoeError::Validation(format!(
+                    "execution map shard {index} declares {} tensor bytes but the GGUF contains {}",
+                    shard.size_bytes, summary.total_tensor_bytes
+                )));
+            }
+            if index == 0
+                && !summary
+                    .architecture
+                    .architecture
+                    .eq_ignore_ascii_case("qwen2")
+            {
+                return Err(ZoeError::UnsupportedArchitecture(format!(
+                    "ZOE streaming executes Qwen2 only; model reports '{}'",
+                    summary.architecture.architecture
+                )));
+            }
+            if index == 0
+                && !summary
+                    .architecture
+                    .architecture
+                    .eq_ignore_ascii_case(&map.architecture)
+            {
+                return Err(ZoeError::Validation(format!(
+                    "GGUF architecture '{}' does not match execution map '{}'",
+                    summary.architecture.architecture, map.architecture
+                )));
+            }
+
+            let file_len = std::fs::metadata(&shard.path)?.len();
+            let required_len = summary
+                .data_offset
+                .checked_add(summary.total_tensor_bytes)
+                .ok_or_else(|| ZoeError::Validation("GGUF tensor range overflows".into()))?;
+            if file_len < required_len {
+                return Err(ZoeError::Validation(format!(
+                    "GGUF shard {index} is {file_len} bytes but tensor data needs {required_len} bytes"
+                )));
+            }
+
+            files.push(File::open(&shard.path)?);
+            shard_data_offsets.push(shard_offset);
+            summaries.push(summary);
         }
 
-        let mut reader = GgufReader::open(&path)?;
-        let summary = reader.inspect_summary()?;
-        if !summary
-            .architecture
-            .architecture
-            .eq_ignore_ascii_case("qwen2")
-        {
-            return Err(ZoeError::UnsupportedArchitecture(format!(
-                "ZOE streaming executes Qwen2 only; model reports '{}'",
-                summary.architecture.architecture
-            )));
-        }
-        if !summary
-            .architecture
-            .architecture
-            .eq_ignore_ascii_case(&map.architecture)
-        {
-            return Err(ZoeError::Validation(format!(
-                "GGUF architecture '{}' does not match execution map '{}'",
-                summary.architecture.architecture, map.architecture
-            )));
-        }
-        if map.data_offset != summary.data_offset {
-            return Err(ZoeError::Validation(format!(
-                "execution map data offset {} does not match GGUF data offset {}; \
-                 regenerate the execution map",
-                map.data_offset, summary.data_offset
-            )));
-        }
-        if map.total_weight_bytes != summary.total_tensor_bytes {
+        let combined_weight_bytes = summaries
+            .iter()
+            .try_fold(0u64, |total, summary| {
+                total.checked_add(summary.total_tensor_bytes)
+            })
+            .ok_or_else(|| ZoeError::Validation("total weight bytes overflow".into()))?;
+        if map.total_weight_bytes != combined_weight_bytes {
             return Err(ZoeError::Validation(format!(
                 "execution map total weight bytes {} does not match GGUF tensor bytes {}",
-                map.total_weight_bytes, summary.total_tensor_bytes
+                map.total_weight_bytes, combined_weight_bytes
             )));
         }
-
-        let file_len = std::fs::metadata(&path)?.len();
-        let required_len = summary
-            .data_offset
-            .checked_add(summary.total_tensor_bytes)
-            .ok_or_else(|| ZoeError::Validation("GGUF tensor range overflows".into()))?;
-        if file_len < required_len {
+        if map.data_offset != shard_data_offsets[0] {
             return Err(ZoeError::Validation(format!(
-                "GGUF file is {file_len} bytes but tensor data needs {required_len} bytes"
+                "execution map data offset {} does not match first shard offset {}",
+                map.data_offset, shard_data_offsets[0]
             )));
         }
 
-        validate_map_against_summary(map, &summary)?;
-        let plan = build_plan(map, &summary)?;
+        validate_map_against_summary(map, &summaries)?;
+        let plan = build_plan(map, &shard_data_offsets)?;
 
-        let architecture = summary.architecture.clone();
+        let canonical = summaries
+            .first()
+            .ok_or_else(|| ZoeError::Validation("GGUF shard set is empty".into()))?;
+        let architecture = canonical.architecture.clone();
         let train_context = architecture
             .context_length
             .unwrap_or(map.context_length)
@@ -399,11 +452,11 @@ impl StreamingModel {
             )));
         }
 
-        let key_length = summary
+        let key_length = canonical
             .metadata
             .get(&format!(
                 "{}.attention.key_length",
-                summary.architecture.architecture
+                canonical.architecture.architecture
             ))
             .and_then(|value| value.as_u64())
             .unwrap_or(n_embd / n_head);
@@ -412,11 +465,11 @@ impl StreamingModel {
                 "head dimension {key_length} x {n_head} heads does not equal embedding length {n_embd}"
             )));
         }
-        let rms_eps = summary
+        let rms_eps = canonical
             .metadata
             .get(&format!(
                 "{}.attention.layer_norm_rms_epsilon",
-                summary.architecture.architecture
+                canonical.architecture.architecture
             ))
             .and_then(|value| value.as_f64())
             .ok_or_else(|| {
@@ -514,9 +567,9 @@ impl StreamingModel {
             }
         });
 
-        // Open the file and build every fallible host-side allocation before
-        // creating the native handle, so an error path never leaks it.
-        let file = File::open(&path)?;
+        // Build every fallible host-side allocation before creating the native
+        // handle, so an error path never leaks it. The shard files were opened
+        // and verified above.
         let embedding = build_embedding_plan(&plan)?;
         let mut logits = Vec::new();
         logits
@@ -639,8 +692,9 @@ impl StreamingModel {
 
         let info = StreamingInfo {
             model_path: path.clone(),
-            architecture: summary.architecture.architecture.clone(),
-            parameter_count: summary.unique_parameters,
+            shard_count: summaries.len() as u32,
+            architecture: canonical.architecture.architecture.clone(),
+            parameter_count: map.total_parameters,
             requested_context,
             effective_context,
             context_clamped_by_kv_budget: context_clamped,
@@ -677,7 +731,7 @@ impl StreamingModel {
         Ok(Self {
             handle,
             path,
-            file,
+            files,
             info,
             plan,
             embedding,
@@ -841,6 +895,13 @@ impl StreamingModel {
             (plan.total_bytes, plan.kind == GroupKind::Head)
         };
         self.telemetry.record_cache_miss();
+        // Make room before allocating the incoming group. Reading first would
+        // briefly hold the resident cache plus a second full group (the output
+        // head is 639 MB), which makes the real process peak much larger than
+        // the cache budget on a 6 GB host.
+        while self.resident_bytes.saturating_add(size) > self.info.resident_budget_bytes {
+            self.evict_one()?;
+        }
         let started = Instant::now();
         let data = {
             let plan = &self.plan.groups[group_index];
@@ -854,10 +915,6 @@ impl StreamingModel {
         };
         let micros = started.elapsed().as_micros().min(u64::MAX as u128) as u64;
         self.telemetry.record_group_load(size, micros);
-
-        while self.resident_bytes.saturating_add(size) > self.info.resident_budget_bytes {
-            self.evict_one()?;
-        }
 
         let pinned = is_head && self.info.pin_output_head;
         self.cache.insert(
@@ -906,6 +963,12 @@ impl StreamingModel {
             })?;
         buffer.resize(len, 0);
         for run in &plan.runs {
+            let file = self.files.get(run.shard_index).ok_or_else(|| {
+                ZoeError::Validation(format!(
+                    "weight run references missing storage shard {}",
+                    run.shard_index
+                ))
+            })?;
             let start = usize::try_from(run.buffer_offset).map_err(|_| {
                 ZoeError::Validation("weight group offset is too large for this host".into())
             })?;
@@ -914,14 +977,12 @@ impl StreamingModel {
                     ZoeError::Validation("weight run is too large for this host".into())
                 })?)
                 .ok_or_else(|| ZoeError::Validation("weight run range overflows".into()))?;
-            read_exact_at(&self.file, run.file_offset, &mut buffer[start..end]).map_err(
-                |error| {
-                    ZoeError::InferenceUnavailable(format!(
-                        "failed to read weights at offset {} ({} bytes): {error}",
-                        run.file_offset, run.len
-                    ))
-                },
-            )?;
+            read_exact_at(file, run.file_offset, &mut buffer[start..end]).map_err(|error| {
+                ZoeError::InferenceUnavailable(format!(
+                    "failed to read shard {} weights at offset {} ({} bytes): {error}",
+                    run.shard_index, run.file_offset, run.len
+                ))
+            })?;
         }
         Ok(buffer)
     }
@@ -984,13 +1045,17 @@ impl StreamingModel {
             let stop = end
                 .checked_mul(row_size)
                 .ok_or_else(|| ZoeError::Validation("embedding buffer offset overflows".into()))?;
-            read_exact_at(&self.file, file_offset, &mut self.rows[start..stop]).map_err(
-                |error| {
-                    ZoeError::InferenceUnavailable(format!(
-                        "failed to read token embedding rows: {error}"
-                    ))
-                },
-            )?;
+            let file = self.files.get(self.embedding.shard_index).ok_or_else(|| {
+                ZoeError::Validation(format!(
+                    "embedding references missing storage shard {}",
+                    self.embedding.shard_index
+                ))
+            })?;
+            read_exact_at(file, file_offset, &mut self.rows[start..stop]).map_err(|error| {
+                ZoeError::InferenceUnavailable(format!(
+                    "failed to read token embedding rows: {error}"
+                ))
+            })?;
             self.telemetry
                 .add_bytes_read((rows as u64).saturating_mul(self.embedding.row_size));
             index = end;
@@ -1158,6 +1223,7 @@ impl StreamingModel {
         params: &GenerationParams,
         cancel: &AtomicI32,
     ) -> Result<GenerationResult> {
+        let generation_started = Instant::now();
         let tokens = self.tokenize(prompt)?;
         let prompt_tokens = tokens.len();
         let context = self.info.effective_context as usize;
@@ -1194,9 +1260,11 @@ impl StreamingModel {
             return Err(ZoeError::Validation("prompt produced zero tokens".into()));
         }
         self.run_head(last_chunk)?;
+        let prefill_micros = micros_since(generation_started);
 
         let mut out: Vec<u8> = Vec::new();
         let mut generated = 0usize;
+        let mut first_token_micros: Option<u64> = None;
         let finish_reason: &str;
 
         loop {
@@ -1205,6 +1273,9 @@ impl StreamingModel {
                 return Err(ZoeError::Cancelled("generation cancelled".into()));
             }
             let token = sample_token(&mut self.rng, &self.logits, &mut self.scratch, params)?;
+            if first_token_micros.is_none() {
+                first_token_micros = Some(micros_since(generation_started));
+            }
             if self.is_eog(token) {
                 finish_reason = "stop";
                 break;
@@ -1223,6 +1294,18 @@ impl StreamingModel {
             self.run_head(1)?;
         }
 
+        let total_micros = micros_since(generation_started);
+        let ttft_micros = first_token_micros.unwrap_or(total_micros);
+        let decode_micros = total_micros.saturating_sub(ttft_micros);
+        self.telemetry.record_generation(
+            prefill_micros,
+            ttft_micros,
+            decode_micros,
+            total_micros,
+            prompt_tokens as u64,
+            generated as u64,
+        );
+
         Ok(GenerationResult {
             text: String::from_utf8_lossy(&out).into_owned(),
             prompt_tokens,
@@ -1230,6 +1313,10 @@ impl StreamingModel {
             finish_reason: finish_reason.to_string(),
         })
     }
+}
+
+fn micros_since(started: Instant) -> u64 {
+    started.elapsed().as_micros().min(u64::MAX as u128) as u64
 }
 
 impl Drop for StreamingModel {
@@ -1379,26 +1466,49 @@ fn sample_token(
 // Planning helpers
 // ---------------------------------------------------------------------------
 
-fn validate_map_against_summary(map: &ModelExecutionMap, summary: &GgufFileSummary) -> Result<()> {
-    if map.tensors.len() != summary.tensors.len() {
+fn validate_map_against_summary(
+    map: &ModelExecutionMap,
+    summaries: &[GgufFileSummary],
+) -> Result<()> {
+    let total_tensors = summaries.iter().try_fold(0usize, |total, summary| {
+        total.checked_add(summary.tensors.len())
+    });
+    let total_tensors = total_tensors
+        .ok_or_else(|| ZoeError::Validation("GGUF tensor count overflows usize".into()))?;
+    if map.tensors.len() != total_tensors {
         return Err(ZoeError::Validation(format!(
-            "execution map lists {} tensors but the GGUF contains {}; regenerate the map",
+            "execution map lists {} tensors but the GGUF shard set contains {}; regenerate the map",
             map.tensors.len(),
-            summary.tensors.len()
+            total_tensors
         )));
     }
-    let by_name: HashMap<&str, &GgufTensorInfo> = summary
-        .tensors
-        .iter()
-        .map(|tensor| (tensor.name.as_str(), tensor))
-        .collect();
+    let mut by_name: HashMap<&str, (usize, &GgufTensorInfo)> = HashMap::new();
+    for (shard_index, summary) in summaries.iter().enumerate() {
+        for tensor in &summary.tensors {
+            if by_name
+                .insert(tensor.name.as_str(), (shard_index, tensor))
+                .is_some()
+            {
+                return Err(ZoeError::Validation(format!(
+                    "tensor '{}' appears in more than one GGUF shard",
+                    tensor.name
+                )));
+            }
+        }
+    }
     for tensor in &map.tensors {
-        let Some(source) = by_name.get(tensor.name.as_str()) else {
+        let Some((shard_index, source)) = by_name.get(tensor.name.as_str()) else {
             return Err(ZoeError::Validation(format!(
-                "execution map tensor '{}' is missing from the GGUF file",
+                "execution map tensor '{}' is missing from the GGUF shard set",
                 tensor.name
             )));
         };
+        if tensor.storage_shard_index != *shard_index {
+            return Err(ZoeError::Validation(format!(
+                "execution map tensor '{}' claims shard {} but the GGUF stores it in shard {}",
+                tensor.name, tensor.storage_shard_index, shard_index
+            )));
+        }
         if tensor.offset != source.offset
             || tensor.size_bytes != source.size_bytes
             || tensor.dtype != source.dtype
@@ -1471,7 +1581,7 @@ fn shim_role(tensor: &TensorRecord, kind: GroupKind) -> Result<i32> {
     Ok(role)
 }
 
-fn build_plan(map: &ModelExecutionMap, summary: &GgufFileSummary) -> Result<StreamingPlan> {
+fn build_plan(map: &ModelExecutionMap, shard_data_offsets: &[u64]) -> Result<StreamingPlan> {
     let records: HashMap<&str, &TensorRecord> = map
         .tensors
         .iter()
@@ -1499,7 +1609,7 @@ fn build_plan(map: &ModelExecutionMap, summary: &GgufFileSummary) -> Result<Stre
         }
         let members = collect_group_tensors(group, &records)?;
         let kind = classify_group(&members)?;
-        let plan = build_group_plan(group, &members, summary.data_offset, kind)?;
+        let plan = build_group_plan(group, &members, map, shard_data_offsets, kind)?;
         match kind {
             GroupKind::Embedding => {
                 if embedding_group.replace(group.group_index).is_some() {
@@ -1631,22 +1741,65 @@ fn classify_group(members: &[&TensorRecord]) -> Result<GroupKind> {
     }
 }
 
+/// Resolve a map tensor to an absolute byte offset in its physical shard.
+///
+/// The tensor offset stored in the map is relative to the tensor-data section
+/// of the shard that owns it, so a split model has one data offset per shard.
+fn tensor_file_offset(
+    map: &ModelExecutionMap,
+    tensor: &TensorRecord,
+    shard_data_offsets: &[u64],
+) -> Result<u64> {
+    let shard = map
+        .storage_shards
+        .get(tensor.storage_shard_index)
+        .ok_or_else(|| {
+            ZoeError::Validation(format!(
+                "tensor '{}' references missing storage shard {}",
+                tensor.name, tensor.storage_shard_index
+            ))
+        })?;
+    let data_offset = *shard_data_offsets
+        .get(tensor.storage_shard_index)
+        .ok_or_else(|| {
+            ZoeError::Validation(format!(
+                "storage shard {} has no resolved data offset",
+                tensor.storage_shard_index
+            ))
+        })?;
+    let tensor_end = tensor
+        .offset
+        .checked_add(tensor.size_bytes)
+        .ok_or_else(|| ZoeError::Validation("tensor byte range overflows".into()))?;
+    if tensor_end > shard.size_bytes {
+        return Err(ZoeError::Validation(format!(
+            "tensor '{}' range {}..{} exceeds storage shard {} tensor bytes {}",
+            tensor.name, tensor.offset, tensor_end, tensor.storage_shard_index, shard.size_bytes
+        )));
+    }
+    data_offset
+        .checked_add(tensor.offset)
+        .ok_or_else(|| ZoeError::Validation("tensor file offset overflows".into()))
+}
+
 fn build_group_plan(
     group: &ExecutionGroup,
     members: &[&TensorRecord],
-    data_offset: u64,
+    map: &ModelExecutionMap,
+    shard_data_offsets: &[u64],
     kind: GroupKind,
 ) -> Result<GroupPlan> {
     let mut ordered: Vec<&TensorRecord> = members.to_vec();
-    ordered.sort_by_key(|tensor| tensor.offset);
+    // Packing order is (shard, shard-relative offset) so no run spans two
+    // files. A transformer layer may legitimately straddle a split boundary
+    // (the 14B test model splits layer 45 across shards 2 and 3).
+    ordered.sort_by_key(|tensor| (tensor.storage_shard_index, tensor.offset));
 
     let mut runs: Vec<PlanRun> = Vec::new();
     for tensor in &ordered {
-        let absolute = data_offset
-            .checked_add(tensor.offset)
-            .ok_or_else(|| ZoeError::Validation("tensor file offset overflows".into()))?;
+        let absolute = tensor_file_offset(map, tensor, shard_data_offsets)?;
         match runs.last_mut() {
-            Some(run) => {
+            Some(run) if run.shard_index == tensor.storage_shard_index => {
                 let run_end = run
                     .file_offset
                     .checked_add(run.len)
@@ -1664,13 +1817,15 @@ fn build_group_plan(
                         .ok_or_else(|| ZoeError::Validation("weight run overflows".into()))?;
                 } else {
                     runs.push(PlanRun {
+                        shard_index: tensor.storage_shard_index,
                         file_offset: absolute,
                         len: tensor.size_bytes,
                         buffer_offset: 0,
                     });
                 }
             }
-            None => runs.push(PlanRun {
+            _ => runs.push(PlanRun {
+                shard_index: tensor.storage_shard_index,
                 file_offset: absolute,
                 len: tensor.size_bytes,
                 buffer_offset: 0,
@@ -1688,13 +1843,12 @@ fn build_group_plan(
 
     let mut tensors = Vec::with_capacity(ordered.len());
     for tensor in ordered {
-        let absolute = data_offset
-            .checked_add(tensor.offset)
-            .ok_or_else(|| ZoeError::Validation("tensor file offset overflows".into()))?;
+        let absolute = tensor_file_offset(map, tensor, shard_data_offsets)?;
         let run = runs
             .iter()
             .find(|run| {
-                absolute >= run.file_offset
+                run.shard_index == tensor.storage_shard_index
+                    && absolute >= run.file_offset
                     && absolute
                         .checked_add(tensor.size_bytes)
                         .map(|end| end <= run.file_offset.saturating_add(run.len))
@@ -1829,6 +1983,7 @@ fn build_embedding_plan(plan: &StreamingPlan) -> Result<EmbeddingPlan> {
         ));
     }
     Ok(EmbeddingPlan {
+        shard_index: run.shard_index,
         file_offset,
         row_size: row_bytes,
         n_vocab,
@@ -2040,4 +2195,128 @@ fn read_exact_at(file: &File, offset: u64, destination: &mut [u8]) -> std::io::R
         remaining = rest;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod multi_shard_plan_tests {
+    use super::*;
+    use crate::architecture::TensorRole;
+    use crate::core::types::{DeviceTarget, LogicalStage};
+    use crate::formats::gguf::GgufDType;
+    use crate::mapping::StorageShardInfo;
+
+    fn tensor(
+        name: &str,
+        role: TensorRole,
+        shard: usize,
+        offset: u64,
+        size_bytes: u64,
+    ) -> TensorRecord {
+        TensorRecord {
+            name: name.into(),
+            role,
+            layer_index: Some(0),
+            dimensions: vec![4, 4],
+            dtype: GgufDType::F32,
+            offset,
+            size_bytes,
+            storage_shard_index: shard,
+            is_tied_weight: false,
+            tied_to_tensor: None,
+        }
+    }
+
+    #[test]
+    fn group_plan_packs_one_run_per_physical_shard() {
+        let records = vec![
+            tensor(
+                "blk.0.attn_norm.weight",
+                TensorRole::AttentionNorm,
+                0,
+                0,
+                16,
+            ),
+            tensor("blk.0.attn_q.weight", TensorRole::AttentionQ, 0, 16, 64),
+            tensor("blk.0.attn_k.weight", TensorRole::AttentionK, 0, 80, 64),
+            tensor("blk.0.attn_v.weight", TensorRole::AttentionV, 0, 144, 64),
+            tensor(
+                "blk.0.attn_output.weight",
+                TensorRole::AttentionOutput,
+                1,
+                0,
+                64,
+            ),
+            tensor("blk.0.ffn_norm.weight", TensorRole::FfnNorm, 1, 64, 16),
+            tensor("blk.0.ffn_gate.weight", TensorRole::FfnGate, 1, 80, 64),
+            tensor("blk.0.ffn_up.weight", TensorRole::FfnUp, 1, 144, 64),
+            tensor("blk.0.ffn_down.weight", TensorRole::FfnDown, 1, 208, 64),
+        ];
+        let group = ExecutionGroup {
+            group_index: 0,
+            name: "layer.0".into(),
+            stage: LogicalStage::Layer(0),
+            tensor_names: records.iter().map(|record| record.name.clone()).collect(),
+            total_weight_bytes: records.iter().map(|record| record.size_bytes).sum(),
+            dependencies: vec![],
+            tiles: vec![],
+            can_tile: false,
+            target_device: DeviceTarget::Cpu,
+        };
+        let map = ModelExecutionMap {
+            model_id: crate::core::types::ModelId::from("split-plan-test"),
+            architecture: "qwen2".into(),
+            context_length: 128,
+            total_parameters: 0,
+            total_weight_bytes: 480,
+            data_offset: 1000,
+            storage_shards: vec![
+                StorageShardInfo {
+                    shard_index: 0,
+                    path: "shard-1.gguf".into(),
+                    size_bytes: 208,
+                    data_offset: 1000,
+                },
+                StorageShardInfo {
+                    shard_index: 1,
+                    path: "shard-2.gguf".into(),
+                    size_bytes: 272,
+                    data_offset: 2000,
+                },
+            ],
+            tensors: records.clone(),
+            execution_groups: vec![group.clone()],
+            residency_groups: vec![],
+            max_group_weight_bytes: 480,
+            working_set_limit_bytes: 1 << 20,
+            created_at_epoch_ms: 0,
+        };
+
+        let members: Vec<&TensorRecord> = records.iter().collect();
+        let plan = build_group_plan(&group, &members, &map, &[1000, 2000], GroupKind::Layer(0))
+            .expect("split layer plan builds");
+
+        assert_eq!(plan.total_bytes, 480);
+        assert_eq!(plan.runs.len(), 2);
+        assert_eq!(plan.runs[0].shard_index, 0);
+        assert_eq!(plan.runs[0].file_offset, 1000);
+        assert_eq!(plan.runs[0].len, 208);
+        assert_eq!(plan.runs[0].buffer_offset, 0);
+        assert_eq!(plan.runs[1].shard_index, 1);
+        assert_eq!(plan.runs[1].file_offset, 2000);
+        assert_eq!(plan.runs[1].len, 272);
+        assert_eq!(plan.runs[1].buffer_offset, 208);
+
+        // Every packed tensor must point inside the packed buffer, and the
+        // five tensors from shard 1 must sit after the four from shard 0.
+        for tensor in &plan.tensors {
+            assert!(tensor.desc.data_offset < plan.total_bytes);
+        }
+        assert_eq!(plan.tensors.len(), 9);
+        let shard_one_tensors = plan
+            .tensors
+            .iter()
+            .filter(|tensor| tensor.desc.data_offset >= plan.runs[1].buffer_offset)
+            .count();
+        assert_eq!(shard_one_tensors, 5);
+    }
 }

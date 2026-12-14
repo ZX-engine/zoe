@@ -4,26 +4,26 @@
 // registered model at the moment the list was published.
 
 export struct ModelEntry {
-    id: string,
-    name: string,
-    architecture: string,
+    id: string = "",
+    name: string = "",
+    architecture: string = "",
     /// Human readable parameter count, for example "630.2M".
-    parameters: string,
+    parameters: string = "",
     /// Human readable file size, for example "468.6 MiB".
-    size: string,
+    size: string = "",
     /// Trained context length of the model.
-    context: string,
-    quantization: string,
-    path: string,
-    created: string,
+    context: string = "",
+    quantization: string = "",
+    path: string = "",
+    created: string = "",
     /// One of: imported | ready | loading | failed | unavailable
-    state: string,
+    state: string = "",
     /// Matching status tone: neutral | success | warning | danger | info
-    state_tone: string,
+    state_tone: string = "neutral",
     /// True when this model is the registry's active selection.
-    active: bool,
+    active: bool = false,
     /// True when this model is the one currently held by the backend.
-    loaded: bool,
+    loaded: bool = false,
     /// True when the model has a persisted execution map and can be loaded.
-    loadable: bool,
+    loadable: bool = false,
 }

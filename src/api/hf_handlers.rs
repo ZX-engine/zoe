@@ -1,9 +1,9 @@
+use crate::app::AppState;
 use axum::extract::{Path, Query, State};
 use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
 use std::path::PathBuf;
-use crate::app::AppState;
 
 #[derive(Deserialize)]
 pub struct HfSearchQuery {
@@ -81,7 +81,9 @@ pub async fn hf_download_handler(
 
 pub async fn hf_downloads_handler(State(state): State<AppState>) -> Json<serde_json::Value> {
     let hf = state.hf.clone();
-    let list = tokio::task::spawn_blocking(move || hf.list()).await.unwrap_or_default();
+    let list = tokio::task::spawn_blocking(move || hf.list())
+        .await
+        .unwrap_or_default();
     Json(json!({ "downloads": list }))
 }
 
@@ -90,7 +92,9 @@ pub async fn hf_cancel_handler(
     Path(id): Path<String>,
 ) -> Json<serde_json::Value> {
     let hf = state.hf.clone();
-    let ok = tokio::task::spawn_blocking(move || hf.cancel(&id)).await.unwrap_or(false);
+    let ok = tokio::task::spawn_blocking(move || hf.cancel(&id))
+        .await
+        .unwrap_or(false);
     Json(json!({ "success": ok }))
 }
 
@@ -99,7 +103,9 @@ pub async fn hf_pause_handler(
     Path(id): Path<String>,
 ) -> Json<serde_json::Value> {
     let hf = state.hf.clone();
-    let ok = tokio::task::spawn_blocking(move || hf.pause(&id)).await.unwrap_or(false);
+    let ok = tokio::task::spawn_blocking(move || hf.pause(&id))
+        .await
+        .unwrap_or(false);
     Json(json!({ "success": ok }))
 }
 
@@ -108,6 +114,8 @@ pub async fn hf_resume_handler(
     Path(id): Path<String>,
 ) -> Json<serde_json::Value> {
     let hf = state.hf.clone();
-    let ok = tokio::task::spawn_blocking(move || hf.resume(&id)).await.unwrap_or(false);
+    let ok = tokio::task::spawn_blocking(move || hf.resume(&id))
+        .await
+        .unwrap_or(false);
     Json(json!({ "success": ok }))
 }

@@ -1,13 +1,12 @@
 use crate::core::{Result, ZoeError};
-use crate::hf::{DownloadState, DownloadStatus};
 use crate::hf::http::{download_file, http_get};
+use crate::hf::{DownloadState, DownloadStatus};
 use crate::model::ModelImporter;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-
 
 type DownloadMap = Arc<Mutex<HashMap<String, (DownloadState, Arc<AtomicBool>)>>>;
 
@@ -97,7 +96,9 @@ impl HfDownloader {
         );
         std::thread::spawn(move || {
             let entry = state_arc.lock().unwrap().get(&id2).cloned();
-            let Some((_, cancel)) = entry else { return; };
+            let Some((_, cancel)) = entry else {
+                return;
+            };
             // update status to downloading
             if let Some((s, _)) = state_arc.lock().unwrap().get_mut(&id2) {
                 s.status = DownloadStatus::Downloading;
@@ -105,7 +106,13 @@ impl HfDownloader {
             let shared_state = Arc::new(Mutex::new(
                 state_arc.lock().unwrap().get(&id2).unwrap().0.clone(),
             ));
-            let res = download_file(&url, token.as_deref(), &dest, shared_state.clone(), cancel.clone());
+            let res = download_file(
+                &url,
+                token.as_deref(),
+                &dest,
+                shared_state.clone(),
+                cancel.clone(),
+            );
             // sync back
             let mut final_state = shared_state.lock().unwrap().clone();
             if res.is_ok() {
@@ -137,7 +144,12 @@ impl HfDownloader {
     }
 
     pub fn list(&self) -> Vec<DownloadState> {
-        self.state.lock().unwrap().values().map(|(s, _)| s.clone()).collect()
+        self.state
+            .lock()
+            .unwrap()
+            .values()
+            .map(|(s, _)| s.clone())
+            .collect()
     }
 
     pub fn cancel(&self, id: &str) -> bool {

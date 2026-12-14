@@ -7,7 +7,16 @@ use serde::{Deserialize, Serialize};
 pub struct StorageShardInfo {
     pub shard_index: usize,
     pub path: String,
+    /// Sum of the tensor byte ranges stored in this shard. The GGUF tensor
+    /// data section starts at `data_offset`; the file may contain padding
+    /// after the last tensor.
     pub size_bytes: u64,
+    /// Byte offset of the tensor-data section within this shard.
+    ///
+    /// Maps written before split-shard support have no per-shard offset and
+    /// fall back to [`ModelExecutionMap::data_offset`].
+    #[serde(default)]
+    pub data_offset: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -65,9 +74,9 @@ pub struct ModelExecutionMap {
     pub total_weight_bytes: u64,
     /// Byte offset of the tensor-data section within the storage shard(s).
     ///
-    /// GGUF tensor offsets are relative to this boundary. The compiler
-    /// currently emits a single storage shard, so one map-level offset is
-    /// sufficient; split shards would need a per-shard offset.
+    /// GGUF tensor offsets are relative to this boundary. This value always
+    /// describes the first shard; split maps also carry the offset of every
+    /// shard in [`StorageShardInfo::data_offset`].
     #[serde(default)]
     pub data_offset: u64,
     pub storage_shards: Vec<StorageShardInfo>,

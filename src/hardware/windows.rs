@@ -2,12 +2,16 @@ use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, GetDiskFreeSpaceExW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
 use windows_sys::Win32::System::ProcessStatus::{
     GetPerformanceInfo, GetProcessMemoryInfo, PERFORMANCE_INFORMATION, PROCESS_MEMORY_COUNTERS_EX,
+};
+use windows_sys::Win32::System::Registry::{
+    RegCloseKey, RegOpenKeyExW, RegQueryValueExW, KEY_READ,
 };
 use windows_sys::Win32::System::SystemInformation::{
     GetSystemInfo, GlobalMemoryStatusEx, MEMORYSTATUSEX, SYSTEM_INFO,
@@ -364,5 +368,123 @@ pub fn query_win32_system_info() -> Win32SystemInfo {
             allocation_granularity: info.dwAllocationGranularity,
             processor_architecture: info.Anonymous.Anonymous.wProcessorArchitecture,
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Desktop Window Manager
+// ---------------------------------------------------------------------------
+
+/// `DWMWA_USE_IMMERSIVE_DARK_MODE`.
+///
+/// Windows 10 builds before 2004 used attribute 19 for the same purpose;
+/// both are tried so the title bar follows the application theme on every
+/// supported release.
+const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+const DWMWA_USE_IMMERSIVE_DARK_MODE_LEGACY: u32 = 19;
+/// `DWMWA_CAPTION_COLOR`.
+///
+/// Windows 11 only. On that release the caption can be tinted to the exact
+/// colour of the application background, so the native title bar and the
+/// interface read as one surface.
+const DWMWA_CAPTION_COLOR: u32 = 35;
+
+/// Tint the native title bar of `hwnd` to match the application theme.
+///
+/// The window keeps the native Windows frame, so the minimise, maximise,
+/// restore, close, drag and resize behaviour is the one Windows provides.
+/// This only changes the colour of the caption that Windows draws above the
+/// client area.
+///
+/// `caption_color` is the packed `0x00RRGGBB` colour of the application
+/// background. Returns true when the Desktop Window Manager accepted the
+/// request. A false result means the running Windows release does not support
+/// the attribute, which is not an error: the window simply keeps the system
+/// caption colour.
+pub fn set_caption_theme(hwnd: isize, dark: bool, caption_color: u32) -> bool {
+    if hwnd == 0 {
+        return false;
+    }
+    // SAFETY: `hwnd` is the native window handle of a live window. The
+    // attribute value is a local `i32`/`u32` whose address is passed with the
+    // exact size of that value, as the Win32 call requires.
+    unsafe {
+        let handle = hwnd as windows_sys::Win32::Foundation::HWND;
+        let enabled: i32 = i32::from(dark);
+        let applied = DwmSetWindowAttribute(
+            handle,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            (&enabled as *const i32).cast(),
+            std::mem::size_of::<i32>() as u32,
+        );
+        if applied != 0 {
+            let _ = DwmSetWindowAttribute(
+                handle,
+                DWMWA_USE_IMMERSIVE_DARK_MODE_LEGACY,
+                (&enabled as *const i32).cast(),
+                std::mem::size_of::<i32>() as u32,
+            );
+        }
+        // The caption colour is ignored by Windows 10, which is harmless.
+        let color = caption_color & 0x00FF_FFFF;
+        DwmSetWindowAttribute(
+            handle,
+            DWMWA_CAPTION_COLOR,
+            (&color as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        ) != 0
+    }
+}
+
+/// Read the Windows system theme preference.
+///
+/// Windows stores the preference of the user in
+/// `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize` under
+/// `AppsUseLightTheme`. A value of one means the light theme is selected.
+/// Returns true when the light theme is selected.
+///
+/// A missing key or a failed read is reported as "not light", so the
+/// application stays on its own dark theme instead of guessing.
+pub fn system_prefers_light_theme() -> bool {
+    const SUB_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+    const VALUE_NAME: &str = "AppsUseLightTheme";
+
+    let sub_key: Vec<u16> = SUB_KEY.encode_utf16().chain(std::iter::once(0)).collect();
+    let value_name: Vec<u16> = VALUE_NAME
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+
+    // SAFETY: the key handle is opened read only and closed exactly once.
+    // The value buffer is a local array whose length is passed in and out.
+    unsafe {
+        let mut key: windows_sys::Win32::System::Registry::HKEY = std::ptr::null_mut();
+        let status = RegOpenKeyExW(
+            windows_sys::Win32::System::Registry::HKEY_CURRENT_USER,
+            sub_key.as_ptr(),
+            0,
+            KEY_READ,
+            &mut key,
+        );
+        if status != ERROR_SUCCESS {
+            return false;
+        }
+
+        let mut value: u32 = 0;
+        let mut size: u32 = std::mem::size_of::<u32>() as u32;
+        let mut kind: u32 = 0;
+        let read = RegQueryValueExW(
+            key,
+            value_name.as_ptr(),
+            std::ptr::null_mut(),
+            &mut kind,
+            (&mut value as *mut u32).cast(),
+            &mut size,
+        );
+        let _ = RegCloseKey(key);
+        if read != ERROR_SUCCESS {
+            return false;
+        }
+        value == 1
     }
 }

@@ -107,6 +107,50 @@ catalogue! {
     show_less => "Show less", "عرض أقل";
     not_available => "Not available", "غير متاح";
 
+    // -- Field labels ----------------------------------------------------
+    label_state => "State", "الحالة";
+    label_execution_mode => "Execution mode", "نمط التنفيذ";
+    label_execution_note => "Note", "ملاحظة";
+    label_backend => "Backend", "المحرك";
+    label_active_model => "Active model", "النموذج النشط";
+    label_loaded_model => "Loaded model", "النموذج المحمَّل";
+    label_total => "Total", "الإجمالي";
+    label_available => "Available", "المتاح";
+    label_used => "Used", "المستخدم";
+    label_load => "Load", "الحِمل";
+    label_capacity => "Capacity", "السعة";
+    label_free => "Free", "المساحة الحرة";
+    label_media => "Media", "الوسيط";
+    label_device => "Device", "الجهاز";
+    label_cpu_model => "Processor", "المعالج";
+    label_logical_processors => "Logical processors", "المعالجات المنطقية";
+    label_instruction_set => "Instruction set", "مجموعة التعليمات";
+    label_prompt_tokens => "Prompt tokens", "رموز الطلب";
+    label_generated_tokens => "Generated tokens", "الرموز المولَّدة";
+    label_errors => "Errors", "الأخطاء";
+    label_base_url => "Base URL", "العنوان الأساسي";
+    label_host => "Host", "المضيف";
+    label_port => "Port", "المنفذ";
+    label_model_id => "Model id", "معرّف النموذج";
+    label_health => "Health", "الحالة";
+    label_none_selected => "None selected", "لم يُحدَّد شيء";
+    label_not_exposed => "Not exposed by this runtime", "لا يوفّره هذا المحرك";
+
+    // -- Runtime states ----------------------------------------------------
+    state_ready => "Ready", "جاهز";
+    state_unloaded => "Unloaded", "غير محمَّل";
+    state_busy => "Busy", "مشغول";
+    state_error => "Error", "خطأ";
+    state_unavailable => "Unavailable", "غير متاح";
+    state_idle => "Idle", "خامل";
+    state_running => "Running", "قيد التشغيل";
+    state_done => "Done", "اكتمل";
+
+    // -- Language codes ---------------------------------------------------
+    language_code_en => "EN", "EN";
+    language_code_ar => "ع", "ع";
+    topbar_theme => "Theme", "المظهر";
+
     // -- Navigation -------------------------------------------------------
     nav_overview => "Overview", "نظرة عامة";
     nav_models => "Models", "النماذج";
@@ -200,6 +244,30 @@ catalogue! {
     models_active_badge => "Active", "نشط";
     models_loaded_badge => "Loaded", "محمّل";
     models_count => "{count} models", "{count} نموذج";
+    models_hf_title => "Hugging Face", "Hugging Face";
+    models_hf_subtitle => "Search the Hub and download a GGUF file into the local model folder.", "ابحث في Hub ونزِّل ملف GGUF إلى مجلد النماذج المحلي.";
+    models_hf_search_label => "Search repositories", "ابحث في المستودعات";
+    models_hf_search_placeholder => "qwen2.5 gguf", "qwen2.5 gguf";
+    models_hf_search_action => "Search", "بحث";
+    models_hf_repositories => "Repositories", "المستودعات";
+    models_hf_files => "GGUF files", "ملفات GGUF";
+    models_hf_file_size => "Size", "الحجم";
+    models_hf_destination => "Download folder", "مجلد التنزيل";
+    models_hf_destination_placeholder => "C:\\models", "C:\\models";
+    models_hf_download_action => "Download", "تنزيل";
+    models_hf_downloads_title => "Transfers", "عمليات النقل";
+    models_hf_downloads_subtitle => "Files the runtime is downloading right now.", "الملفات التي ينزّلها المحرك الآن.";
+    models_hf_no_results => "No repository matched that search.", "لم يطابق أي مستودع هذا البحث.";
+    models_hf_no_files => "This repository publishes no GGUF file.", "لا ينشر هذا المستودع أي ملف GGUF.";
+    models_hf_pause => "Pause", "إيقاف مؤقت";
+    models_hf_resume => "Resume", "متابعة";
+    models_hf_cancel => "Cancel", "إلغاء";
+    models_hf_status => "Status", "الحالة";
+    models_hf_speed => "Speed", "السرعة";
+    models_hf_progress => "Progress", "التقدّم";
+    models_hf_error => "Error", "خطأ";
+    models_hf_searching => "Searching the Hugging Face Hub...", "يجري البحث في Hugging Face Hub...";
+    models_hf_loading => "Reading the repository file list...", "يجري قراءة قائمة ملفات المستودع...";
 
     // -- AI test ----------------------------------------------------------
     aitest_title => "AI test", "اختبار الذكاء";
@@ -227,6 +295,7 @@ catalogue! {
     aitest_model_required => "Load a model before running a test.", "حمّل نموذجاً قبل تشغيل الاختبار.";
     aitest_result_copied => "Result copied to the clipboard.", "تم نسخ النتيجة إلى الحافظة.";
     aitest_generation_note => "The response is produced by the local model. Nothing is simulated.", "تُنتَج الاستجابة من النموذج المحلي، ولا شيء منها مُحاكى.";
+    aitest_response_placeholder => "The answer produced by the loaded model appears here.", "يظهر هنا الرد الذي أنتجه النموذج المحمَّل.";
 
     // -- Performance ------------------------------------------------------
     perf_title => "Performance", "الأداء";
@@ -364,16 +433,11 @@ catalogue! {
     settings_language_hint => "Switch between English and Arabic. The layout mirrors automatically.", "التبديل بين الإنجليزية والعربية، وينعكس التخطيط تلقائياً.";
     settings_language_en => "English", "الإنجليزية";
     settings_language_ar => "Arabic", "العربية";
-    settings_appearance => "Background intensity", "شدة الخلفية";
-    settings_appearance_hint => "How strongly the aurora background colours the window.", "مدى قوة ألوان خلفية الشفق في تلوين النافذة.";
-    settings_appearance_calm => "Calm", "هادئ";
-    settings_appearance_balanced => "Balanced", "متوازن";
-    settings_appearance_vivid => "Vivid", "زاهٍ";
-    settings_motion => "Motion", "الحركة";
-    settings_motion_hint => "Controls the background animation and the interface transitions.", "يتحكم في حركة الخلفية وانتقالات الواجهة.";
-    settings_motion_full => "Full", "كاملة";
-    settings_motion_reduced => "Reduced", "مخفّضة";
-    settings_motion_off => "Off", "موقوفة";
+    settings_appearance => "Theme", "المظهر";
+    settings_appearance_hint => "Switch between the dark and the light theme. Both are fully designed.", "التبديل بين المظهر الداكن والفاتح. كلاهما مصمَّم بالكامل.";
+    settings_theme_dark => "Dark", "داكن";
+    settings_theme_light => "Light", "فاتح";
+    settings_theme_system => "Match system", "حسب النظام";
     settings_model_title => "Model and inference", "النموذج والاستدلال";
     settings_model_subtitle => "How the next model is loaded.", "كيف يُحمَّل النموذج التالي.";
     settings_default_model => "Default model", "النموذج الافتراضي";

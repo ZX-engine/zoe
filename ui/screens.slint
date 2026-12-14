@@ -1,0 +1,2176 @@
+import { ScrollView } from "std-widgets.slint";
+import { Tokens } from "theme.slint";
+import { Icon } from "icons.slint";
+import {
+    Badge,
+    CodeText,
+    Divider,
+    EmptyState,
+    GhostButton,
+    KeyValueRow,
+    MetricRow,
+    NoticeBar,
+    PageTitle,
+    PrimaryButton,
+    ProgressBar,
+    SectionTitle,
+    SecondaryButton,
+    SettingRow,
+    StatusPill,
+    Surface,
+    SwitchRow,
+    TextField,
+} from "components.slint";
+import { UiStrings } from "strings.slint";
+import { RuntimeView } from "view.slint";
+import { ModelEntry } from "model_entry.slint";
+import { HfFile, HfRepo, HfTransfer } from "hf.slint";
+
+// ZOE — application screens.
+//
+// Each screen is a component that receives the published runtime view and the
+// localisation catalogue. The screens never read the runtime themselves; they
+// only render what the controller published and raise callbacks when the user
+// acts.
+//
+// The layout rule of the whole interface: the navigation column and the
+// content share one background, the sections are separated by whitespace and
+// by a single hairline, and the only elevated surfaces are the grouped blocks
+// of related rows.
+
+// ===========================================================================
+// Overview
+// ===========================================================================
+
+export component OverviewScreen inherits Rectangle {
+    in property <UiStrings> strings;
+    in property <RuntimeView> view;
+    in property <bool> compact: false;
+
+    callback load-model();
+    callback unload-model();
+    callback navigate(int);
+
+    ScrollView {
+        VerticalLayout {
+            padding-left: Tokens.content_padding;
+            padding-right: Tokens.content_padding + 14px;
+            padding-top: Tokens.content_padding;
+            padding-bottom: Tokens.content_padding;
+            spacing: Tokens.sp_md;
+
+            PageTitle {
+                title: root.strings.overview_title;
+                subtitle: root.strings.overview_subtitle;
+            }
+
+            Rectangle {
+                height: Tokens.sp_xl;
+            }
+
+            // -- Model ------------------------------------------------------
+            SectionTitle {
+                title: root.strings.overview_model_title;
+                subtitle: root.strings.overview_model_subtitle;
+            }
+
+            Surface {
+                VerticalLayout {
+                    padding: Tokens.sp_xl;
+                    spacing: Tokens.sp_md;
+
+                    KeyValueRow {
+                        key: root.strings.label_active_model;
+                        value: root.view.active_model;
+                    }
+                    KeyValueRow {
+                        key: root.strings.label_loaded_model;
+                        value: root.view.loaded_model;
+                    }
+                    KeyValueRow {
+                        key: root.strings.label_state;
+                        value: root.view.loaded_state;
+                        tone: root.view.loaded_tone;
+                    }
+                    KeyValueRow {
+                        key: root.strings.label_execution_mode;
+                        value: root.view.execution_mode;
+                    }
+                    KeyValueRow {
+                        key: root.strings.label_execution_note;
+                        value: root.view.execution_note;
+                        wrap-value: true;
+                    }
+
+                    Divider {}
+
+                    HorizontalLayout {
+                        spacing: Tokens.sp_sm;
+                        alignment: start;
+
+                        PrimaryButton {
+                            label: root.strings.overview_load_model;
+                            icon: "play";
+                            clicked => {
+                                root.load-model();
+                            }
+                        }
+                        SecondaryButton {
+                            label: root.strings.overview_unload_model;
+                            icon: "stop";
+                            clicked => {
+                                root.unload-model();
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: Tokens.sp_md;
+            }
+
+            // -- Hardware ---------------------------------------------------
+            HorizontalLayout {
+                spacing: Tokens.sp_xl;
+                alignment: start;
+
+                VerticalLayout {
+                    spacing: Tokens.sp_md;
+                    horizontal-stretch: 1;
+
+                    SectionTitle {
+                        title: root.strings.overview_cpu_title;
+                        subtitle: root.strings.overview_cpu_subtitle;
+                    }
+
+                    Surface {
+                        VerticalLayout {
+                            padding: Tokens.sp_xl;
+                            spacing: Tokens.sp_md;
+
+                            KeyValueRow {
+                                key: root.strings.label_cpu_model;
+                                value: root.view.cpu_model;
+                                wrap-value: true;
+                            }
+                            KeyValueRow {
+                                key: root.strings.label_logical_processors;
+                                value: root.view.cpu_cores;
+                            }
+                            KeyValueRow {
+                                key: root.strings.label_instruction_set;
+                                value: root.view.cpu_features;
+                                wrap-value: true;
+                            }
+                            KeyValueRow {
+                                key: root.strings.label_health;
+                                value: root.view.temperature;
+                            }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: Tokens.sp_md;
+                    horizontal-stretch: 1;
+
+                    SectionTitle {
+                        title: root.strings.overview_ram_title;
+                        subtitle: root.strings.overview_ram_subtitle;
+                    }
+
+                    Surface {
+                        VerticalLayout {
+                            padding: Tokens.sp_xl;
+                            spacing: Tokens.sp_md;
+
+                            MetricRow {
+                                label: root.strings.overview_available_ram;
+                                value: root.view.ram_available;
+                                hint: root.view.ram_total;
+                                large: true;
+                            }
+                            KeyValueRow {
+                                key: root.strings.label_used;
+                                value: root.view.ram_used;
+                            }
+                            KeyValueRow {
+                                key: root.strings.label_load;
+                                value: root.view.ram_load_text;
+                            }
+                            KeyValueRow {
+                                key: root.strings.overview_working_set;
+                                value: root.view.working_set;
+                            }
+                            KeyValueRow {
+                                key: root.strings.overview_pressure;
+                                value: root.view.memory_pressure;
+                                tone: root.view.memory_pressure_tone;
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: Tokens.sp_md;
+            }
+
+            HorizontalLayout {
+                spacing: Tokens.sp_xl;
+                alignment: start;
+
+                VerticalLayout {
+                    spacing: Tokens.sp_md;
+                    horizontal-stretch: 1;
+
+                    SectionTitle {
+                        title: root.strings.overview_storage_title;
+                        subtitle: root.strings.overview_storage_subtitle;
+                    }
+
+                    Surface {
+                        VerticalLayout {
+                            padding: Tokens.sp_xl;
+                            spacing: Tokens.sp_md;
+
+                            KeyValueRow {
+                                key: root.strings.label_capacity;
+                                value: root.view.disk_total;
+                            }
+                            KeyValueRow {
+                                key: root.strings.label_free;
+                                value: root.view.disk_free;
+                                tone: "success";
+                            }
+                            KeyValueRow {
+                                key: root.strings.label_media;
+                                value: root.view.storage_media;
+                            }
+                            KeyValueRow {
+                                key: root.strings.label_device;
+                                value: root.view.storage_device;
+                                wrap-value: true;
+                            }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: Tokens.sp_md;
+                    horizontal-stretch: 1;
+
+                    SectionTitle {
+                        title: root.strings.overview_perf_title;
+                        subtitle: root.strings.overview_perf_subtitle;
+                    }
+
+                    Surface {
+                        VerticalLayout {
+                            padding: Tokens.sp_xl;
+                            spacing: Tokens.sp_md;
+
+                            KeyValueRow {
+                                key: root.strings.overview_requests;
+                                value: root.view.requests_total;
+                            }
+                            KeyValueRow {
+                                key: root.strings.overview_tokens;
+                                value: root.view.generated_tokens;
+                            }
+                            KeyValueRow {
+                                key: root.strings.overview_errors;
+                                value: root.view.errors_total;
+                                tone: root.view.errors_total == "0" ? "neutral" : "danger";
+                            }
+                            KeyValueRow {
+                                key: root.strings.overview_last_latency;
+                                value: root.view.last_latency;
+                            }
+                            KeyValueRow {
+                                key: root.strings.overview_uptime;
+                                value: root.view.uptime;
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: Tokens.sp_md;
+            }
+
+            // -- API --------------------------------------------------------
+            SectionTitle {
+                title: root.strings.overview_api_title;
+                subtitle: root.strings.overview_api_subtitle;
+            }
+
+            Surface {
+                VerticalLayout {
+                    padding: Tokens.sp_xl;
+                    spacing: Tokens.sp_md;
+
+                    HorizontalLayout {
+                        spacing: Tokens.sp_lg;
+                        alignment: start;
+                        cross-axis-alignment: center;
+
+                        StatusPill {
+                            label: root.view.api_state;
+                            tone: root.view.api_tone;
+                        }
+
+                        Text {
+                            text: root.view.api_base_url;
+                            color: Tokens.text_secondary;
+                            font-family: Tokens.font_mono;
+                            font-size: Tokens.fs_meta;
+                            vertical-alignment: center;
+                            horizontal-alignment: start;
+                        }
+                    }
+
+                    Divider {}
+
+                    HorizontalLayout {
+                        spacing: Tokens.sp_sm;
+                        alignment: start;
+
+                        GhostButton {
+                            label: root.strings.overview_open_api;
+                            icon: "api";
+                            clicked => {
+                                root.navigate(5);
+                            }
+                        }
+                        GhostButton {
+                            label: root.strings.overview_open_ai_test;
+                            icon: "ai-test";
+                            clicked => {
+                                root.navigate(2);
+                            }
+                        }
+                        GhostButton {
+                            label: root.strings.overview_manage_models;
+                            icon: "models";
+                            clicked => {
+                                root.navigate(1);
+                            }
+                        }
+                        GhostButton {
+                            label: root.strings.overview_open_settings;
+                            icon: "settings";
+                            clicked => {
+                                root.navigate(6);
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: Tokens.sp_md;
+            }
+
+            // -- Actions ----------------------------------------------------
+            SectionTitle {
+                title: root.strings.overview_actions_title;
+                subtitle: root.strings.overview_actions_subtitle;
+            }
+
+            Surface {
+                HorizontalLayout {
+                    padding: Tokens.sp_lg;
+                    spacing: Tokens.sp_sm;
+                    alignment: start;
+
+                    PrimaryButton {
+                        label: root.strings.overview_load_model;
+                        icon: "play";
+                        clicked => {
+                            root.load-model();
+                        }
+                    }
+                    SecondaryButton {
+                        label: root.strings.overview_unload_model;
+                        icon: "stop";
+                        clicked => {
+                            root.unload-model();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ===========================================================================
+// Models
+// ===========================================================================
+
+export component ModelsScreen inherits Rectangle {
+    in property <UiStrings> strings;
+    in property <RuntimeView> view;
+    in property <[ModelEntry]> models;
+    in property <[HfRepo]> hf-repos;
+    in property <[HfFile]> hf-files;
+    in property <[HfTransfer]> hf-transfers;
+    in-out property <string> hf-query: "";
+    in-out property <string> hf-destination: "";
+    in property <string> hf-selected-repo: "";
+    in property <string> hf-selected-file: "";
+    in property <string> hf-message: "";
+    in property <string> hf-message-tone: "neutral";
+    in property <string> hf-status: "";
+    in property <bool> hf-busy: false;
+    in-out property <string> import-path: "";
+    in property <string> import-message: "";
+    in property <string> import-message-tone: "neutral";
+
+    callback import-model(string);
+    callback load-model();
+    callback unload-model();
+    callback make-active(string);
+    callback hf-search(string);
+    callback hf-select-repo(string);
+    callback hf-select-file(string);
+    callback hf-download(string, string, string);
+    callback hf-pause(string);
+    callback hf-resume(string);
+    callback hf-cancel(string);
+    callback copy-text(string);
+
+    ScrollView {
+        VerticalLayout {
+            padding-left: Tokens.content_padding;
+            padding-right: Tokens.content_padding + 14px;
+            padding-top: Tokens.content_padding;
+            padding-bottom: Tokens.content_padding;
+            spacing: Tokens.sp_md;
+
+            PageTitle {
+                title: root.strings.models_title;
+                subtitle: root.strings.models_subtitle;
+            }
+
+            Rectangle {
+                height: Tokens.sp_xl;
+            }
+
+            // -- Import -----------------------------------------------------
+            SectionTitle {
+                title: root.strings.models_import_title;
+                subtitle: root.strings.models_import_subtitle;
+            }
+
+            Surface {
+                VerticalLayout {
+                    padding: Tokens.sp_xl;
+                    spacing: Tokens.sp_md;
+
+                    HorizontalLayout {
+                        spacing: Tokens.sp_md;
+                        alignment: start;
+
+                        TextField {
+                            text <=> root.import-path;
+                            placeholder: root.strings.models_import_placeholder;
+                            mono: true;
+                            horizontal-stretch: 1;
+                        }
+
+                        PrimaryButton {
+                            label: root.strings.models_import_action;
+                            icon: "import";
+                            clicked => {
+                                root.import-model(root.import-path);
+                            }
+                        }
+                    }
+
+                    if root.import-message != "": NoticeBar {
+                            message: root.import-message;
+                            tone: root.import-message-tone;
+                        }
+                }
+            }
+
+            Rectangle {
+                height: Tokens.sp_md;
+            }
+
+            // -- Registered models -------------------------------------------
+            SectionTitle {
+                title: root.strings.models_list_title;
+                subtitle: root.strings.models_list_subtitle;
+            }
+
+            if root.models.length == 0: Surface {
+                    EmptyState {
+                        icon: "models";
+                        title: root.strings.models_empty_title;
+                        body: root.strings.models_empty_body;
+                    }
+                }
+
+            for entry in root.models: Surface {
+                    VerticalLayout {
+                        padding: Tokens.sp_lg;
+                        spacing: Tokens.sp_md;
+
+                        HorizontalLayout {
+                            spacing: Tokens.sp_md;
+                            alignment: start;
+                            cross-axis-alignment: center;
+
+                            Text {
+                                text: entry.name;
+                                color: Tokens.text_primary;
+                                font-size: Tokens.fs_section_heading;
+                                font-weight: Tokens.weight_semibold;
+                                vertical-alignment: center;
+                                horizontal-alignment: start;
+                            }
+
+                            if entry.active: Badge {
+                                    label: root.strings.models_active_badge;
+                                    tone: "info";
+                                }
+
+                            if entry.loaded: Badge {
+                                    label: root.strings.models_loaded_badge;
+                                    tone: "success";
+                                }
+
+                            StatusPill {
+                                label: entry.state;
+                                tone: entry.state_tone;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: Tokens.sp_xl;
+                            alignment: start;
+
+                            KeyValueRow {
+                                key: root.strings.models_architecture;
+                                value: entry.architecture;
+                                row-height: 22px;
+                                horizontal-stretch: 0;
+                            }
+                            KeyValueRow {
+                                key: root.strings.models_parameters;
+                                value: entry.parameters;
+                                row-height: 22px;
+                                horizontal-stretch: 0;
+                            }
+                            KeyValueRow {
+                                key: root.strings.models_size;
+                                value: entry.size;
+                                row-height: 22px;
+                                horizontal-stretch: 0;
+                            }
+                            KeyValueRow {
+                                key: root.strings.models_quantization;
+                                value: entry.quantization;
+                                row-height: 22px;
+                                horizontal-stretch: 0;
+                            }
+                            KeyValueRow {
+                                key: root.strings.models_context;
+                                value: entry.context;
+                                row-height: 22px;
+                                horizontal-stretch: 0;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: Tokens.sp_sm;
+                            alignment: start;
+
+                            if !entry.active: SecondaryButton {
+                                    label: root.strings.models_make_active;
+                                    clicked => {
+                                        root.make-active(entry.id);
+                                    }
+                                }
+
+                            if !entry.loaded: PrimaryButton {
+                                    label: root.strings.models_load;
+                                    enabled: entry.loadable;
+                                    clicked => {
+                                        root.load-model();
+                                    }
+                                }
+
+                            if entry.loaded: SecondaryButton {
+                                    label: root.strings.models_unload;
+                                    clicked => {
+                                        root.unload-model();
+                                    }
+                                }
+                        }
+                    }
+                }
+
+            Rectangle {
+                height: Tokens.sp_xl;
+            }
+
+            // -- Hugging Face ------------------------------------------------
+            SectionTitle {
+                title: root.strings.models_hf_title;
+                subtitle: root.strings.models_hf_subtitle;
+            }
+
+            Surface {
+                VerticalLayout {
+                    padding: Tokens.sp_xl;
+                    spacing: Tokens.sp_md;
+
+                    HorizontalLayout {
+                        spacing: Tokens.sp_md;
+                        alignment: start;
+
+                        TextField {
+                            text <=> root.hf-query;
+                            placeholder: root.strings.models_hf_search_placeholder;
+                            horizontal-stretch: 1;
+                        }
+
+                        SecondaryButton {
+                            label: root.strings.models_hf_search_action;
+                            icon: "search";
+                            enabled: !root.hf-busy;
+                            clicked => {
+                                root.hf-search(root.hf-query);
+                            }
+                        }
+                    }
+
+                    if root.hf-status != "": Text {
+                            text: root.hf-status;
+                            color: Tokens.text_muted;
+                            font-size: Tokens.fs_meta;
+                            horizontal-alignment: start;
+                        }
+
+                    if root.hf-repos.length > 0: Divider {}
+
+                    if root.hf-repos.length > 0: Text {
+                            text: root.strings.models_hf_repositories;
+                            color: Tokens.text_muted;
+                            font-size: Tokens.fs_meta;
+                            font-weight: Tokens.weight_medium;
+                            horizontal-alignment: start;
+                        }
+
+                    for repo in root.hf-repos: Rectangle {
+                            horizontal-stretch: 1;
+                            min-height: 32px;
+                            max-height: 32px;
+                            border-radius: Tokens.r_xs;
+                            background: root.hf-selected-repo == repo.id ? Tokens.surface_active : transparent;
+
+                            Text {
+                                x: Tokens.sp_md;
+                                width: parent.width - 2 * Tokens.sp_md;
+                                height: parent.height;
+                                text: repo.id;
+                                color: Tokens.text_secondary;
+                                font-family: Tokens.font_mono;
+                                font-size: Tokens.fs_meta;
+                                vertical-alignment: center;
+                                horizontal-alignment: start;
+                            }
+
+                            repo-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.hf-select-repo(repo.id);
+                                }
+                            }
+                        }
+
+                    if root.hf-selected_repo != "": Divider {}
+
+                    if root.hf-selected_repo != "": Text {
+                            text: root.strings.models_hf_files;
+                            color: Tokens.text_muted;
+                            font-size: Tokens.fs_meta;
+                            font-weight: Tokens.weight_medium;
+                            horizontal-alignment: start;
+                        }
+
+                    if root.hf-selected_repo != "" && root.hf-files.length == 0: Text {
+                            text: root.strings.models_hf_no_files;
+                            color: Tokens.text_muted;
+                            font-size: Tokens.fs_meta;
+                            horizontal-alignment: start;
+                        }
+
+                    for file in root.hf-files: Rectangle {
+                            horizontal-stretch: 1;
+                            min-height: 32px;
+                            max-height: 32px;
+                            border-radius: Tokens.r_xs;
+                            background: root.hf-selected-file == file.path ? Tokens.surface_active : transparent;
+
+                            Text {
+                                x: Tokens.sp_md;
+                                width: parent.width - 120px - 2 * Tokens.sp_md;
+                                height: parent.height;
+                                text: file.path;
+                                color: Tokens.text_secondary;
+                                font-family: Tokens.font_mono;
+                                font-size: Tokens.fs_meta;
+                                vertical-alignment: center;
+                                horizontal-alignment: start;
+                            }
+
+                            Text {
+                                x: parent.width - 120px;
+                                width: 100px;
+                                height: parent.height;
+                                text: file.size;
+                                color: Tokens.text_muted;
+                                font-family: Tokens.font_mono;
+                                font-size: Tokens.fs_meta;
+                                vertical-alignment: center;
+                                horizontal-alignment: end;
+                            }
+
+                            file-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.hf-select-file(file.path);
+                                }
+                            }
+                        }
+
+                    if root.hf-selected_file != "": HorizontalLayout {
+                            spacing: Tokens.sp_md;
+                            alignment: start;
+
+                            TextField {
+                                text <=> root.hf-destination;
+                                placeholder: root.strings.models_hf_destination_placeholder;
+                                mono: true;
+                                horizontal-stretch: 1;
+                            }
+
+                            PrimaryButton {
+                                label: root.strings.models_hf_download_action;
+                                icon: "download";
+                                enabled: !root.hf-busy;
+                                clicked => {
+                                    root.hf-download(root.hf-selected_repo, root.hf-selected_file, root.hf-destination);
+                                }
+                            }
+                        }
+
+                    if root.hf-message != "": NoticeBar {
+                            message: root.hf-message;
+                            tone: root.hf-message-tone;
+                        }
+                }
+            }
+
+            Rectangle {
+                height: Tokens.sp_md;
+            }
+
+            // -- Transfers ----------------------------------------------------
+            if root.hf-transfers.length > 0: SectionTitle {
+                    title: root.strings.models_hf_downloads_title;
+                    subtitle: root.strings.models_hf_downloads_subtitle;
+                }
+
+            for transfer in root.hf-transfers: Surface {
+                    VerticalLayout {
+                        padding: Tokens.sp_lg;
+                        spacing: Tokens.sp_sm;
+
+                        HorizontalLayout {
+                            spacing: Tokens.sp_md;
+                            alignment: start;
+                            cross-axis-alignment: center;
+
+                            Text {
+                                text: transfer.filename;
+                                color: Tokens.text_primary;
+                                font-size: Tokens.fs_body;
+                                font-weight: Tokens.weight_medium;
+                                vertical-alignment: center;
+                                horizontal-alignment: start;
+                            }
+
+                            StatusPill {
+                                label: transfer.status;
+                                tone: transfer.tone;
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                            }
+
+                            if transfer.pausable: GhostButton {
+                                    label: root.strings.models_hf_pause;
+                                    clicked => {
+                                        root.hf-pause(transfer.id);
+                                    }
+                                }
+
+                            if transfer.resumable: GhostButton {
+                                    label: root.strings.models_hf_resume;
+                                    clicked => {
+                                        root.hf-resume(transfer.id);
+                                    }
+                                }
+
+                            if transfer.cancellable: GhostButton {
+                                    label: root.strings.models_hf_cancel;
+                                    clicked => {
+                                        root.hf-cancel(transfer.id);
+                                    }
+                                }
+                        }
+
+                        ProgressBar {
+                            fraction: transfer.progress;
+                            tone: transfer.tone;
+                        }
+
+                        HorizontalLayout {
+                            spacing: Tokens.sp_xl;
+                            alignment: start;
+
+                            Text {
+                                text: root.strings.models_hf_progress + ": " + transfer.progress_text;
+                                color: Tokens.text_muted;
+                                font-size: Tokens.fs_meta;
+                                horizontal-alignment: start;
+                            }
+
+                            Text {
+                                text: root.strings.models_hf_speed + ": " + transfer.speed;
+                                color: Tokens.text_muted;
+                                font-size: Tokens.fs_meta;
+                                horizontal-alignment: start;
+                            }
+
+                            if transfer.error != "": Text {
+                                    text: transfer.error;
+                                    color: Tokens.danger;
+                                    font-size: Tokens.fs_meta;
+                                    horizontal-alignment: start;
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+// ===========================================================================
+// AI test
+// ===========================================================================
+
+export component AiTestScreen inherits Rectangle {
+    in property <UiStrings> strings;
+    in property <RuntimeView> view;
+    in-out property <string> prompt: "";
+    in-out property <string> max-tokens: "128";
+    in-out property <string> temperature: "0.7";
+    in property <bool> running: false;
+
+    callback send();
+    callback cancel();
+    callback clear();
+    callback copy-response();
+
+    VerticalLayout {
+        padding-left: Tokens.content_padding;
+        padding-right: Tokens.content_padding;
+        padding-top: Tokens.content_padding;
+        padding-bottom: Tokens.content_padding;
+        spacing: Tokens.sp_md;
+
+        PageTitle {
+            title: root.strings.aitest_title;
+            subtitle: root.strings.aitest_subtitle;
+        }
+
+        // -- Model state --------------------------------------------------
+        Surface {
+            HorizontalLayout {
+                padding: Tokens.sp_lg;
+                spacing: Tokens.sp_xl;
+                alignment: start;
+                cross-axis-alignment: center;
+
+                StatusPill {
+                    label: root.view.ai_state;
+                    tone: root.view.ai_state_tone;
+                }
+
+                KeyValueRow {
+                    key: root.strings.label_loaded_model;
+                    value: root.view.loaded_model;
+                    row-height: 22px;
+                    horizontal-stretch: 0;
+                }
+
+                KeyValueRow {
+                    key: root.strings.label_execution_mode;
+                    value: root.view.execution_mode;
+                    row-height: 22px;
+                    horizontal-stretch: 0;
+                    tone: "success";
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+            }
+        }
+
+        // -- Response ------------------------------------------------------
+        Rectangle {
+            vertical-stretch: 1;
+            border-radius: Tokens.r_md;
+            background: Tokens.surface;
+            border-width: 1px;
+            border-color: Tokens.divider_subtle;
+            clip: true;
+
+            ScrollView {
+                VerticalLayout {
+                    padding: Tokens.sp_xl;
+                    spacing: Tokens.sp_md;
+
+                    if root.view.ai_response == "": Text {
+                            text: root.strings.aitest_response_placeholder;
+                            color: Tokens.text_muted;
+                            font-size: Tokens.fs_body;
+                            horizontal-alignment: start;
+                        }
+
+                    if root.view.ai_response != "": Text {
+                            text: root.view.ai_response;
+                            color: Tokens.text_primary;
+                            font-size: Tokens.fs_body;
+                            wrap: word-wrap;
+                            horizontal-alignment: start;
+                        }
+                }
+            }
+        }
+
+        // -- Measurements --------------------------------------------------
+        HorizontalLayout {
+            spacing: Tokens.sp_xl;
+            alignment: start;
+
+            KeyValueRow {
+                key: root.strings.aitest_elapsed;
+                value: root.view.ai_elapsed;
+                row-height: 22px;
+                horizontal-stretch: 0;
+            }
+            KeyValueRow {
+                key: root.strings.aitest_tokens;
+                value: root.view.ai_tokens;
+                row-height: 22px;
+                horizontal-stretch: 0;
+            }
+            KeyValueRow {
+                key: root.strings.aitest_prompt_tokens;
+                value: root.view.ai_prompt_tokens;
+                row-height: 22px;
+                horizontal-stretch: 0;
+            }
+            KeyValueRow {
+                key: root.strings.perf_tokens_per_second;
+                value: root.view.tokens_per_second;
+                row-height: 22px;
+                horizontal-stretch: 0;
+            }
+        }
+
+        if root.view.ai_error != "": NoticeBar {
+                message: root.view.ai_error;
+                tone: "danger";
+                icon: "warning";
+            }
+
+        // -- Composer -------------------------------------------------------
+        HorizontalLayout {
+            spacing: Tokens.sp_md;
+            alignment: start;
+
+            TextField {
+                text <=> root.prompt;
+                placeholder: root.strings.aitest_prompt_placeholder;
+                multiline: true;
+                control-height: 92px;
+                horizontal-stretch: 1;
+                accepted => {
+                    if (!root.running) {
+                        root.send();
+                    }
+                }
+            }
+
+            VerticalLayout {
+                spacing: Tokens.sp_sm;
+
+                PrimaryButton {
+                    label: root.strings.aitest_send;
+                    icon: "send";
+                    enabled: !root.running;
+                    clicked => {
+                        root.send();
+                    }
+                }
+
+                SecondaryButton {
+                    label: root.strings.aitest_cancel;
+                    icon: "stop";
+                    enabled: root.running;
+                    clicked => {
+                        root.cancel();
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: Tokens.sp_md;
+            alignment: start;
+
+            GhostButton {
+                label: root.strings.aitest_clear;
+                icon: "close";
+                clicked => {
+                    root.clear();
+                }
+            }
+            GhostButton {
+                label: root.strings.aitest_copy_result;
+                icon: "copy";
+                clicked => {
+                    root.copy-response();
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+
+            Text {
+                text: root.strings.aitest_generation_note;
+                color: Tokens.text_muted;
+                font-size: Tokens.fs_meta;
+                horizontal-alignment: end;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+// ===========================================================================
+// Performance
+// ===========================================================================
+
+export component PerformanceScreen inherits Rectangle {
+    in property <UiStrings> strings;
+    in property <RuntimeView> view;
+
+    ScrollView {
+        VerticalLayout {
+            padding-left: Tokens.content_padding;
+            padding-right: Tokens.content_padding + 14px;
+            padding-top: Tokens.content_padding;
+            padding-bottom: Tokens.content_padding;
+            spacing: Tokens.sp_md;
+
+            PageTitle {
+                title: root.strings.perf_title;
+                subtitle: root.strings.perf_subtitle;
+            }
+
+            Rectangle {
+                height: Tokens.sp_xl;
+            }
+
+            SectionTitle {
+                title: root.strings.perf_main_title;
+                subtitle: root.strings.perf_main_subtitle;
+            }
+
+            HorizontalLayout {
+                spacing: Tokens.sp_xl;
+                alignment: start;
+
+                VerticalLayout {
+                    spacing: Tokens.sp_md;
+                    horizontal-stretch: 1;
+
+                    Surface {
+                        VerticalLayout {
+                            padding: Tokens.sp_xl;
+                            spacing: Tokens.sp_md;
+
+                            Text {
+                                text: root.strings.perf_cpu;
+                                color: Tokens.text_primary;
+                                font-size: Tokens.fs_body;
+                                font-weight: Tokens.weight_semibold;
+                                horizontal-alignment: start;
+                            }
+
+                            KeyValueRow {
+                                key: root.strings.label_cpu_model;
+                                value: root.view.cpu_model;
+                                wrap-value: true;
+                            }
+                            KeyValueRow {
+                                key: root.strings.label_logical_processors;
+                                value: root.view.cpu_cores;
+                            }
+                            KeyValueRow {
+                                key: root.strings.label_instruction_set;
+                                value: root.view.cpu_features;
+                                wrap-value: true;
+                            }
+                            KeyValueRow {
+                                key: root.strings.label_health;
+                                value: root.view.temperature;
+                            }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: Tokens.sp_md;
+                    horizontal-stretch: 1;
+
+                    Surface {
+                        VerticalLayout {
+                            padding: Tokens.sp_xl;
+                            spacing: Tokens.sp_md;
+
+                            Text {
+                                text: root.strings.perf_ram;
+                                color: Tokens.text_primary;
+                                font-size: Tokens.fs_body;
+                                font-weight: Tokens.weight_semibold;
+                                horizontal-alignment: start;
+                            }
+
+                            KeyValueRow {
+                                key: root.strings.label_total;
+                                value: root.view.ram_total;
+                            }
+                            KeyValueRow {
+                                key: root.strings.perf_ram_available;
+                                value: root.view.ram_available;
+                            }
+                            KeyValueRow {
+                                key: root.strings.label_load;
+                                value: root.view.ram_load_text;
+                            }
+                            KeyValueRow {
+                                key: root.strings.perf_process_memory;
+                                value: root.view.private_usage;
+                            }
+                            KeyValueRow {
+                                key: root.strings.perf_working_set;
+                                value: root.view.working_set;
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: Tokens.sp_md;
+            }
+
+            HorizontalLayout {
+                spacing: Tokens.sp_xl;
+                alignment: start;
+
+                VerticalLayout {
+                    spacing: Tokens.sp_md;
+                    horizontal-stretch: 1;
+
+                    Surface {
+                        VerticalLayout {
+                            padding: Tokens.sp_xl;
+                            spacing: Tokens.sp_md;
+
+                            Text {
+                                text: root.strings.perf_weight_residency;
+                                color: Tokens.text_primary;
+                                font-size: Tokens.fs_body;
+                                font-weight: Tokens.weight_semibold;
+                                horizontal-alignment: start;
+                            }
+
+                            KeyValueRow {
+                                key: root.strings.perf_weight_budget;
+                                value: root.view.budget_weight;
+                            }
+                            KeyValueRow {
+                                key: root.strings.perf_resident_weights;
+                                value: root.view.stream_resident;
+                            }
+                            KeyValueRow {
+                                key: root.strings.perf_cache_hits;
+                                value: root.view.stream_cache;
+                            }
+                            KeyValueRow {
+                                key: root.strings.perf_evictions;
+                                value: root.view.stream_groups;
+                            }
+                            KeyValueRow {
+                                key: root.strings.perf_kv_cache;
+                                value: root.view.budget_kv;
+                            }
+                            KeyValueRow {
+                                key: root.strings.perf_context;
+                                value: root.view.stream_context;
+                                wrap-value: true;
+                            }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: Tokens.sp_md;
+                    horizontal-stretch: 1;
+
+                    Surface {
+                        VerticalLayout {
+                            padding: Tokens.sp_xl;
+                            spacing: Tokens.sp_md;
+
+                            Text {
+                                text: root.strings.perf_inference_speed;
+                                color: Tokens.text_primary;
+                                font-size: Tokens.fs_body;
+                                font-weight: Tokens.weight_semibold;
+                                horizontal-alignment: start;
+                            }
+
+                            KeyValueRow {
+                                key: root.strings.perf_tokens_per_second;
+                                value: root.view.tokens_per_second;
+                            }
+                            KeyValueRow {
+                                key: root.strings.overview_last_latency;
+                                value: root.view.last_latency;
+                            }
+                            KeyValueRow {
+                                key: root.strings.perf_requests_total;
+                                value: root.view.requests_total;
+                            }
+                            KeyValueRow {
+                                key: root.strings.perf_prompt_tokens;
+                                value: root.view.prompt_tokens;
+                            }
+                            KeyValueRow {
+                                key: root.strings.perf_generated_tokens;
+                                value: root.view.generated_tokens;
+                            }
+                            KeyValueRow {
+                                key: root.strings.perf_loads;
+                                value: root.view.loads_total;
+                            }
+                            KeyValueRow {
+                                key: root.strings.perf_unloads;
+                                value: root.view.unloads_total;
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: Tokens.sp_md;
+            }
+
+            SectionTitle {
+                title: root.strings.perf_storage_activity;
+                subtitle: root.strings.perf_advanced_subtitle;
+            }
+
+            Surface {
+                HorizontalLayout {
+                    padding: Tokens.sp_xl;
+                    spacing: Tokens.sp_xl;
+                    alignment: start;
+
+                    KeyValueRow {
+                        key: root.strings.perf_disk_read;
+                        value: root.view.read_bytes;
+                        horizontal-stretch: 0;
+                    }
+                    KeyValueRow {
+                        key: root.strings.perf_disk_write;
+                        value: root.view.write_bytes;
+                        horizontal-stretch: 0;
+                    }
+                    KeyValueRow {
+                        key: root.strings.perf_page_faults;
+                        value: root.view.page_faults;
+                        horizontal-stretch: 0;
+                    }
+                    KeyValueRow {
+                        key: root.strings.perf_commit;
+                        value: root.view.commit_used;
+                        horizontal-stretch: 0;
+                    }
+                }
+            }
+
+            Rectangle {
+                height: Tokens.sp_md;
+            }
+
+            SectionTitle {
+                title: root.strings.perf_advanced_title;
+                subtitle: root.strings.perf_advanced_subtitle;
+            }
+
+            Surface {
+                VerticalLayout {
+                    padding: Tokens.sp_xl;
+                    spacing: Tokens.sp_md;
+
+                    KeyValueRow {
+                        key: root.strings.perf_stream_groups;
+                        value: root.view.stream_groups;
+                    }
+                    KeyValueRow {
+                        key: root.strings.perf_stream_bytes;
+                        value: root.view.stream_bytes;
+                    }
+                    KeyValueRow {
+                        key: root.strings.perf_stream_read_time;
+                        value: root.view.stream_read_time;
+                    }
+                    KeyValueRow {
+                        key: root.strings.perf_stream_layers;
+                        value: root.view.stream_layers;
+                    }
+                    KeyValueRow {
+                        key: root.strings.perf_stream_cancellations;
+                        value: root.view.stream_cancellations;
+                    }
+                    KeyValueRow {
+                        key: root.strings.settings_threads;
+                        value: root.view.stream_threads;
+                    }
+                    KeyValueRow {
+                        key: root.strings.perf_native_buffers;
+                        value: root.view.loaded_size;
+                    }
+                    KeyValueRow {
+                        key: root.strings.models_parameters;
+                        value: root.view.loaded_parameters;
+                    }
+                    KeyValueRow {
+                        key: root.strings.perf_cache_misses;
+                        value: root.view.stream_errors;
+                    }
+                    KeyValueRow {
+                        key: root.strings.perf_commit;
+                        value: root.view.commit_limit;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ===========================================================================
+// Memory and storage
+// ===========================================================================
+
+export component MemoryScreen inherits Rectangle {
+    in property <UiStrings> strings;
+    in property <RuntimeView> view;
+    in-out property <string> mode: "auto";
+    in-out property <string> context: "";
+    in-out property <string> resident-mib: "";
+    in-out property <string> kv-mib: "";
+    in-out property <string> threads: "";
+    in-out property <bool> pin-head: false;
+    in-out property <bool> allow-fallback: false;
+
+    callback apply-settings(string, string, string, string, string, bool, bool);
+
+    ScrollView {
+        VerticalLayout {
+            padding-left: Tokens.content_padding;
+            padding-right: Tokens.content_padding + 14px;
+            padding-top: Tokens.content_padding;
+            padding-bottom: Tokens.content_padding;
+            spacing: Tokens.sp_md;
+
+            PageTitle {
+                title: root.strings.memory_title;
+                subtitle: root.strings.memory_subtitle;
+            }
+
+            Rectangle {
+                height: Tokens.sp_xl;
+            }
+
+            SectionTitle {
+                title: root.strings.memory_auto_title;
+                subtitle: root.strings.memory_auto_subtitle;
+            }
+
+            Surface {
+                VerticalLayout {
+                    padding: Tokens.sp_xl;
+                    spacing: Tokens.sp_md;
+
+                    MetricRow {
+                        label: root.strings.memory_pressure_now;
+                        value: root.view.memory_pressure;
+                        tone: root.view.memory_pressure_tone;
+                        large: true;
+                    }
+
+                    Divider {}
+
+                    KeyValueRow {
+                        key: root.strings.memory_budget_weight;
+                        value: root.view.budget_weight;
+                    }
+                    KeyValueRow {
+                        key: root.strings.memory_budget_kv;
+                        value: root.view.budget_kv;
+                    }
+                    KeyValueRow {
+                        key: root.strings.memory_budget_prefetch;
+                        value: root.view.budget_prefetch;
+                    }
+                    KeyValueRow {
+                        key: root.strings.memory_budget_scratch;
+                        value: root.view.budget_scratch;
+                    }
+                    KeyValueRow {
+                        key: root.strings.memory_safety_reserve;
+                        value: root.view.budget_safety;
+                    }
+                    KeyValueRow {
+                        key: root.strings.memory_commit_reserve;
+                        value: root.view.budget_commit;
+                    }
+                }
+            }
+
+            Rectangle {
+                height: Tokens.sp_md;
+            }
+
+            SectionTitle {
+                title: root.strings.memory_budget_title;
+                subtitle: root.strings.memory_budget_subtitle;
+            }
+
+            Surface {
+                VerticalLayout {
+                    padding: Tokens.sp_xl;
+                    spacing: Tokens.sp_md;
+
+                    SettingRow {
+                        title: root.strings.memory_mode_label;
+                        description: root.strings.settings_inference_mode_hint;
+
+                        HorizontalLayout {
+                            spacing: Tokens.sp_sm;
+
+                            SecondaryButton {
+                                label: root.strings.memory_mode_auto;
+                                clicked => {
+                                    root.mode = "auto";
+                                }
+                            }
+                            SecondaryButton {
+                                label: root.strings.memory_mode_native;
+                                clicked => {
+                                    root.mode = "native_mmap";
+                                }
+                            }
+                            SecondaryButton {
+                                label: root.strings.memory_mode_streaming;
+                                clicked => {
+                                    root.mode = "streaming";
+                                }
+                            }
+                        }
+                    }
+
+                    Divider {}
+
+                    SettingRow {
+                        title: root.strings.memory_context_length;
+                        description: root.strings.memory_context_hint;
+
+                        TextField {
+                            text <=> root.context;
+                            placeholder: root.strings.not_available;
+                            mono: true;
+                            min-width: 140px;
+                            max-width: 140px;
+                        }
+                    }
+
+                    Divider {}
+
+                    SettingRow {
+                        title: root.strings.memory_threads;
+                        description: root.strings.settings_threads_hint;
+
+                        TextField {
+                            text <=> root.threads;
+                            placeholder: root.strings.not_available;
+                            mono: true;
+                            min-width: 140px;
+                            max-width: 140px;
+                        }
+                    }
+
+                    Divider {}
+
+                    SettingRow {
+                        title: root.strings.memory_resident_hint;
+                        description: root.strings.memory_budget_weight;
+
+                        TextField {
+                            text <=> root.resident-mib;
+                            placeholder: "MiB";
+                            mono: true;
+                            min-width: 140px;
+                            max-width: 140px;
+                        }
+                    }
+
+                    Divider {}
+
+                    SettingRow {
+                        title: root.strings.memory_kv_hint;
+                        description: root.strings.memory_budget_kv;
+
+                        TextField {
+                            text <=> root.kv-mib;
+                            placeholder: "MiB";
+                            mono: true;
+                            min-width: 140px;
+                            max-width: 140px;
+                        }
+                    }
+
+                    Divider {}
+
+                    SwitchRow {
+                        title: root.strings.memory_pin_head;
+                        description: root.strings.memory_pin_head_hint;
+                        checked <=> root.pin-head;
+                    }
+
+                    SwitchRow {
+                        title: root.strings.memory_allow_fallback;
+                        description: root.strings.memory_allow_fallback_hint;
+                        checked <=> root.allow-fallback;
+                    }
+
+                    Divider {}
+
+                    HorizontalLayout {
+                        spacing: Tokens.sp_md;
+                        alignment: start;
+                        cross-axis-alignment: center;
+
+                        PrimaryButton {
+                            label: root.strings.memory_apply;
+                            icon: "check";
+                            clicked => {
+                                root.apply-settings(root.mode, root.context, root.resident-mib, root.kv-mib, root.threads, root.pin-head, root.allow-fallback);
+                            }
+                        }
+
+                        Text {
+                            text: root.view.settings_message;
+                            color: root.view.settings_message_tone == "danger" ? Tokens.danger
+                                : root.view.settings_message_tone == "success" ? Tokens.success
+                                : Tokens.text_muted;
+                            font-size: Tokens.fs_meta;
+                            wrap: word-wrap;
+                            vertical-alignment: center;
+                            horizontal-alignment: start;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: Tokens.sp_md;
+            }
+
+            SectionTitle {
+                title: root.strings.memory_disk_title;
+                subtitle: root.strings.memory_disk_subtitle;
+            }
+
+            Surface {
+                VerticalLayout {
+                    padding: Tokens.sp_xl;
+                    spacing: Tokens.sp_md;
+
+                    KeyValueRow {
+                        key: root.strings.memory_storage_type;
+                        value: root.view.storage_media;
+                    }
+                    KeyValueRow {
+                        key: root.strings.label_capacity;
+                        value: root.view.disk_total;
+                    }
+                    KeyValueRow {
+                        key: root.strings.label_free;
+                        value: root.view.disk_free;
+                    }
+
+                    Text {
+                        text: root.strings.memory_pagefile_note;
+                        color: Tokens.text_muted;
+                        font-size: Tokens.fs_meta;
+                        wrap: word-wrap;
+                        horizontal-alignment: start;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ===========================================================================
+// API and connections
+// ===========================================================================
+
+export component ApiScreen inherits Rectangle {
+    in property <UiStrings> strings;
+    in property <RuntimeView> view;
+
+    callback test-connection();
+    callback copy-url();
+
+    ScrollView {
+        VerticalLayout {
+            padding-left: Tokens.content_padding;
+            padding-right: Tokens.content_padding + 14px;
+            padding-top: Tokens.content_padding;
+            padding-bottom: Tokens.content_padding;
+            spacing: Tokens.sp_md;
+
+            PageTitle {
+                title: root.strings.api_title;
+                subtitle: root.strings.api_subtitle;
+            }
+
+            Rectangle {
+                height: Tokens.sp_xl;
+            }
+
+            SectionTitle {
+                title: root.strings.api_state_title;
+                subtitle: root.strings.api_state_subtitle;
+            }
+
+            Surface {
+                VerticalLayout {
+                    padding: Tokens.sp_xl;
+                    spacing: Tokens.sp_md;
+
+                    HorizontalLayout {
+                        spacing: Tokens.sp_lg;
+                        alignment: start;
+                        cross-axis-alignment: center;
+
+                        StatusPill {
+                            label: root.view.api_state;
+                            tone: root.view.api_tone;
+                        }
+
+                        Text {
+                            text: root.view.api_base_url;
+                            color: Tokens.text_primary;
+                            font-family: Tokens.font_mono;
+                            font-size: Tokens.fs_body;
+                            vertical-alignment: center;
+                            horizontal-alignment: start;
+                        }
+                    }
+
+                    Divider {}
+
+                    KeyValueRow {
+                        key: root.strings.api_host;
+                        value: root.view.api_host;
+                    }
+                    KeyValueRow {
+                        key: root.strings.api_port;
+                        value: root.view.api_port;
+                    }
+                    KeyValueRow {
+                        key: root.strings.api_model_id;
+                        value: root.view.api_model_id;
+                    }
+                    KeyValueRow {
+                        key: root.strings.api_auth;
+                        value: root.strings.api_auth_value;
+                        wrap-value: true;
+                    }
+
+                    HorizontalLayout {
+                        spacing: Tokens.sp_sm;
+                        alignment: start;
+
+                        SecondaryButton {
+                            label: root.strings.api_test_connection;
+                            icon: "activity";
+                            clicked => {
+                                root.test-connection();
+                            }
+                        }
+                        SecondaryButton {
+                            label: root.strings.api_copy_url;
+                            icon: "copy";
+                            clicked => {
+                                root.copy-url();
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: Tokens.sp_md;
+            }
+
+            SectionTitle {
+                title: root.strings.api_health_title;
+                subtitle: root.strings.api_health_subtitle;
+            }
+
+            Surface {
+                VerticalLayout {
+                    padding: Tokens.sp_xl;
+                    spacing: Tokens.sp_md;
+
+                    KeyValueRow {
+                        key: root.strings.label_health;
+                        value: root.view.api_health;
+                        tone: root.view.api_health_tone;
+                    }
+
+                    if root.view.api_probe != "": NoticeBar {
+                            message: root.view.api_probe;
+                            tone: root.view.api_probe_tone;
+                        }
+                }
+            }
+
+            Rectangle {
+                height: Tokens.sp_md;
+            }
+
+            SectionTitle {
+                title: root.strings.api_endpoints_title;
+                subtitle: root.strings.api_endpoints_subtitle;
+            }
+
+            Surface {
+                VerticalLayout {
+                    padding: Tokens.sp_xl;
+                    spacing: Tokens.sp_sm;
+
+                    CodeText { value: "GET  /health"; }
+                    CodeText { value: "GET  /v1/models"; }
+                    CodeText { value: "GET  /v1/models/{model_id}"; }
+                    CodeText { value: "POST /v1/chat/completions"; }
+                    CodeText { value: "GET  /api/status"; }
+                    CodeText { value: "GET  /api/telemetry"; }
+                    CodeText { value: "GET  /metrics"; }
+                    CodeText { value: "POST /api/models/import"; }
+                    CodeText { value: "POST /api/models/{model_id}/load"; }
+                    CodeText { value: "POST /api/runtime/unload"; }
+                    CodeText { value: "POST /api/runtime/shutdown"; }
+                    CodeText { value: "GET  /api/hf/search"; }
+                    CodeText { value: "GET  /api/hf/model"; }
+                    CodeText { value: "POST /api/hf/download"; }
+                    CodeText { value: "GET  /api/hf/downloads"; }
+                    CodeText { value: "POST /api/hf/downloads/{id}/pause"; }
+                    CodeText { value: "POST /api/hf/downloads/{id}/resume"; }
+                    CodeText { value: "POST /api/hf/downloads/{id}/cancel"; }
+
+                    Divider {}
+
+                    Text {
+                        text: root.strings.api_security_note;
+                        color: Tokens.text_muted;
+                        font-size: Tokens.fs_meta;
+                        wrap: word-wrap;
+                        horizontal-alignment: start;
+                    }
+                }
+            }
+
+            Rectangle {
+                height: Tokens.sp_md;
+            }
+
+            SectionTitle {
+                title: root.strings.api_examples_title;
+                subtitle: root.strings.api_examples_subtitle;
+            }
+
+            Surface {
+                VerticalLayout {
+                    padding: Tokens.sp_xl;
+                    spacing: Tokens.sp_md;
+
+                    Text {
+                        text: root.strings.api_example_python;
+                        color: Tokens.text_primary;
+                        font-size: Tokens.fs_body;
+                        font-weight: Tokens.weight_medium;
+                        horizontal-alignment: start;
+                    }
+                    CodeText {
+                        value: "from openai import OpenAI\nclient = OpenAI(base_url=\"" + root.view.api_base_url + "/v1\", api_key=\"local\")\nprint(client.chat.completions.create(model=\"" + root.view.api_model_id + "\", messages=[{\"role\": \"user\", \"content\": \"Hello\"}]))";
+                    }
+
+                    Divider {}
+
+                    Text {
+                        text: root.strings.api_example_javascript;
+                        color: Tokens.text_primary;
+                        font-size: Tokens.fs_body;
+                        font-weight: Tokens.weight_medium;
+                        horizontal-alignment: start;
+                    }
+                    CodeText {
+                        value: "const res = await fetch(\"" + root.view.api_base_url + "/v1/chat/completions\", { method: \"POST\", headers: { \"Content-Type\": \"application/json\" }, body: JSON.stringify({ model: \"" + root.view.api_model_id + "\", messages: [{ role: \"user\", content: \"Hello\" }] }) });";
+                    }
+
+                    Divider {}
+
+                    Text {
+                        text: root.strings.api_example_powershell;
+                        color: Tokens.text_primary;
+                        font-size: Tokens.fs_body;
+                        font-weight: Tokens.weight_medium;
+                        horizontal-alignment: start;
+                    }
+                    CodeText {
+                        value: "Invoke-RestMethod -Uri \"" + root.view.api_base_url + "/v1/chat/completions\" -Method Post -ContentType \"application/json\" -Body '{\"model\":\"" + root.view.api_model_id + "\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}'";
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ===========================================================================
+// Settings
+// ===========================================================================
+
+export component SettingsScreen inherits Rectangle {
+    in property <UiStrings> strings;
+    in property <RuntimeView> view;
+    in-out property <string> theme-choice: "dark";
+    in-out property <string> language-choice: "en";
+
+    callback theme-changed(string);
+    callback language-changed(string);
+    callback navigate(int);
+
+    ScrollView {
+        VerticalLayout {
+            padding-left: Tokens.content_padding;
+            padding-right: Tokens.content_padding + 14px;
+            padding-top: Tokens.content_padding;
+            padding-bottom: Tokens.content_padding;
+            spacing: Tokens.sp_md;
+
+            PageTitle {
+                title: root.strings.settings_title;
+                subtitle: root.strings.settings_subtitle;
+            }
+
+            Rectangle {
+                height: Tokens.sp_xl;
+            }
+
+            SectionTitle {
+                title: root.strings.settings_general_title;
+                subtitle: root.strings.settings_general_subtitle;
+            }
+
+            Surface {
+                VerticalLayout {
+                    padding: Tokens.sp_xl;
+                    spacing: Tokens.sp_md;
+
+                    SettingRow {
+                        title: root.strings.settings_language;
+                        description: root.strings.settings_language_hint;
+
+                        HorizontalLayout {
+                            spacing: Tokens.sp_sm;
+
+                            SecondaryButton {
+                                label: root.strings.settings_language_en;
+                                clicked => {
+                                    root.language-choice = "en";
+                                    root.language-changed("en");
+                                }
+                            }
+                            SecondaryButton {
+                                label: root.strings.settings_language_ar;
+                                clicked => {
+                                    root.language-choice = "ar";
+                                    root.language-changed("ar");
+                                }
+                            }
+                        }
+                    }
+
+                    Divider {}
+
+                    SettingRow {
+                        title: root.strings.settings_appearance;
+                        description: root.strings.settings_appearance_hint;
+
+                        HorizontalLayout {
+                            spacing: Tokens.sp_sm;
+
+                            SecondaryButton {
+                                label: root.strings.settings_theme_dark;
+                                clicked => {
+                                    root.theme-choice = "dark";
+                                    root.theme-changed("dark");
+                                }
+                            }
+                            SecondaryButton {
+                                label: root.strings.settings_theme_light;
+                                clicked => {
+                                    root.theme-choice = "light";
+                                    root.theme-changed("light");
+                                }
+                            }
+                            SecondaryButton {
+                                label: root.strings.settings_theme_system;
+                                clicked => {
+                                    root.theme-choice = "system";
+                                    root.theme-changed("system");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: Tokens.sp_md;
+            }
+
+            SectionTitle {
+                title: root.strings.settings_model_title;
+                subtitle: root.strings.settings_model_subtitle;
+            }
+
+            Surface {
+                VerticalLayout {
+                    padding: Tokens.sp_xl;
+                    spacing: Tokens.sp_md;
+
+                    KeyValueRow {
+                        key: root.strings.settings_default_model;
+                        value: root.view.active_model;
+                    }
+                    KeyValueRow {
+                        key: root.strings.settings_context_length;
+                        value: root.view.settings_context;
+                    }
+                    KeyValueRow {
+                        key: root.strings.settings_inference_mode;
+                        value: root.view.settings_mode;
+                    }
+                    KeyValueRow {
+                        key: root.strings.settings_threads;
+                        value: root.view.settings_threads;
+                    }
+
+                    Divider {}
+
+                    GhostButton {
+                        label: root.strings.memory_title;
+                        icon: "memory";
+                        clicked => {
+                            root.navigate(4);
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: Tokens.sp_md;
+            }
+
+            SectionTitle {
+                title: root.strings.settings_memory_title;
+                subtitle: root.strings.settings_memory_subtitle;
+            }
+
+            Surface {
+                VerticalLayout {
+                    padding: Tokens.sp_xl;
+                    spacing: Tokens.sp_md;
+
+                    KeyValueRow {
+                        key: root.strings.memory_budget_weight;
+                        value: root.view.budget_weight;
+                    }
+                    KeyValueRow {
+                        key: root.strings.memory_budget_kv;
+                        value: root.view.budget_kv;
+                    }
+                    KeyValueRow {
+                        key: root.strings.memory_pressure_now;
+                        value: root.view.memory_pressure;
+                        tone: root.view.memory_pressure_tone;
+                    }
+
+                    Divider {}
+
+                    GhostButton {
+                        label: root.strings.memory_title;
+                        icon: "memory";
+                        clicked => {
+                            root.navigate(4);
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: Tokens.sp_md;
+            }
+
+            SectionTitle {
+                title: root.strings.settings_api_title;
+                subtitle: root.strings.settings_api_subtitle;
+            }
+
+            Surface {
+                VerticalLayout {
+                    padding: Tokens.sp_xl;
+                    spacing: Tokens.sp_md;
+
+                    KeyValueRow {
+                        key: root.strings.api_base_url;
+                        value: root.view.api_base_url;
+                        mono-value: true;
+                    }
+                    KeyValueRow {
+                        key: root.strings.api_auth;
+                        value: root.strings.api_auth_value;
+                        wrap-value: true;
+                    }
+
+                    Divider {}
+
+                    GhostButton {
+                        label: root.strings.api_title;
+                        icon: "api";
+                        clicked => {
+                            root.navigate(5);
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: Tokens.sp_md;
+            }
+
+            SectionTitle {
+                title: root.strings.settings_diagnostics_title;
+                subtitle: root.strings.settings_diagnostics_subtitle;
+            }
+
+            Surface {
+                VerticalLayout {
+                    padding: Tokens.sp_xl;
+                    spacing: Tokens.sp_md;
+
+                    KeyValueRow {
+                        key: root.strings.settings_version;
+                        value: root.view.version;
+                    }
+                    KeyValueRow {
+                        key: root.strings.settings_backend_info;
+                        value: root.view.backend_name;
+                    }
+                    KeyValueRow {
+                        key: root.strings.settings_runtime_status;
+                        value: root.view.runtime_state;
+                        tone: root.view.runtime_tone;
+                    }
+                    KeyValueRow {
+                        key: root.strings.settings_settings_path;
+                        value: root.view.settings_path;
+                        mono-value: true;
+                        wrap-value: true;
+                    }
+                    KeyValueRow {
+                        key: root.strings.topbar_theme;
+                        value: root.view.ui_prefs_path;
+                        mono-value: true;
+                        wrap-value: true;
+                    }
+
+                    Divider {}
+
+                    Text {
+                        text: root.strings.settings_logs_hint;
+                        color: Tokens.text_muted;
+                        font-size: Tokens.fs_meta;
+                        wrap: word-wrap;
+                        horizontal-alignment: start;
+                    }
+
+                    Text {
+                        text: root.strings.settings_troubleshooting_hint;
+                        color: Tokens.text_muted;
+                        font-size: Tokens.fs_meta;
+                        wrap: word-wrap;
+                        horizontal-alignment: start;
+                    }
+                }
+            }
+        }
+    }
+}

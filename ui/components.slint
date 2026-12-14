@@ -1,169 +1,80 @@
 import { Tokens } from "theme.slint";
-
-// ZOE — Aurora Glass component library.
-//
-// Every control in the application is built from these components so that
-// spacing, radius, typography, focus, hover, pressed and disabled behaviour
-// stay identical across all seven screens.
-//
-// Interactive components keep their hover/press state in a local property that
-// is driven by an internal `TouchArea`, and expose a single `clicked`
-// callback to the caller. Nothing in this file talks to the runtime.
-
 import { Icon } from "icons.slint";
+
+// ZOE — component library.
+//
+// Every control in the application is built from these components, so spacing,
+// radius, typography, focus, hover, pressed and disabled behaviour stay
+// identical across all seven screens.
+//
+// The components are deliberately plain: a solid surface, a clear label, a
+// restrained state change. There is no glow, no gradient and no floating
+// panel. The quality comes from geometry and alignment, not decoration.
+//
+// Interactive components keep their hover and press state in a local property
+// driven by an internal `TouchArea` and expose a single `clicked` callback to
+// the caller. Nothing in this file talks to the runtime.
 
 // ---------------------------------------------------------------------------
 // Surfaces
 // ---------------------------------------------------------------------------
 
-/// The standard glass panel. Content is placed in a layout inside it.
-export component GlassPanel inherits Rectangle {
-    in property <bool> elevated: false;
-    in property <bool> outlined: true;
+/// A grouped surface. Content is placed in a layout inside it.
+export component Surface inherits Rectangle {
+    in property <bool> outlined: false;
+    in property <length> surface-radius: Tokens.r_md;
 
-    background: elevated ? Tokens.glass_raised : Tokens.glass;
+    background: Tokens.surface;
+    border-radius: surface-radius;
     border-width: outlined ? 1px : 0px;
-    border-color: Tokens.glass_edge;
-    border-radius: Tokens.r_lg;
+    border-color: Tokens.divider_subtle;
 }
 
-/// A very soft, borderless grouping surface used for secondary content.
-export component SoftSurface inherits Rectangle {
-    background: #FFFFFF08;
-    border-radius: Tokens.r_md;
-}
-
-/// A 1px separator that fades out at both ends.
-export component Hairline inherits Rectangle {
-    background: #FFFFFF12;
-    height: 1px;
+/// A hairline separator that spans the full width of its container.
+export component Divider inherits Rectangle {
+    min-height: 1px;
+    max-height: 1px;
+    background: Tokens.divider_subtle;
 }
 
 // ---------------------------------------------------------------------------
-// Buttons
+// Typography blocks
 // ---------------------------------------------------------------------------
 
-export component PrimaryButton inherits Rectangle {
-    in property <string> label: "";
-    in property <string> icon: "";
-    in property <bool> enabled: true;
-    in property <bool> busy: false;
-    in property <length> control-height: 38px;
-    callback clicked();
-
-    property <bool> hover: touch.has-hover;
-    property <bool> active: touch.pressed;
-
-    height: control-height;
-    border-radius: Tokens.r_sm;
-    background: !enabled ? Tokens.neutral_soft
-        : active ? Tokens.accent_mix
-        : hover ? Tokens.accent_soft
-        : Tokens.accent;
-    border-width: 1px;
-    border-color: enabled && hover ? #FFFFFF38 : #00000000;
-
-    HorizontalLayout {
-        padding-left: 15px;
-        padding-right: 15px;
-        padding-top: 4px;
-        padding-bottom: 4px;
-        spacing: 8px;
-        alignment: center;
-        cross-axis-alignment: center;
-
-        if root.icon != "": Icon {
-                name: root.icon;
-                size: 16px;
-                weight: 1.9px;
-                color: root.enabled ? Tokens.text_on_accent : Tokens.text_muted;
-            }
-        if root.label != "": Text {
-                text: root.label;
-                color: root.enabled ? Tokens.text_on_accent : Tokens.text_muted;
-                font-size: Tokens.fs_body;
-                font-weight: Tokens.weight_semibold;
-                vertical-alignment: center;
-            }
-    }
-
-    touch := TouchArea {
-        enabled: root.enabled && !root.busy;
-        mouse-cursor: pointer;
-        clicked => {
-            root.clicked();
-        }
-    }
-}
-export component MetricTile inherits Rectangle {
-    in property <string> label: "";
-    in property <string> value: "";
-    in property <string> hint: "";
-    in property <string> tone: "neutral"; // neutral | success | warning | danger | accent
-    in property <bool> show-bar: false;
-    in property <float> bar-fraction: 0;
-
-    height: 92px;
-    border-radius: Tokens.r_md;
-    background: #FFFFFF08;
-
-    VerticalLayout {
-        padding: Tokens.sp_md;
-        spacing: 3px;
-
-        Text {
-            text: root.label;
-            color: Tokens.text_muted;
-            font-size: Tokens.fs_micro;
-            font-weight: Tokens.weight_semibold;
-            letter-spacing: Tokens.track_label;
-            horizontal-alignment: start;
-        }
-
-        Text {
-            text: root.value;
-            color: root.tone == "success" ? Tokens.success
-                : root.tone == "warning" ? Tokens.warning
-                : root.tone == "danger" ? Tokens.danger
-                : root.tone == "accent" ? Tokens.accent_soft
-                : Tokens.text_primary;
-            font-size: 21px;
-            font-weight: Tokens.weight_semibold;
-            letter-spacing: Tokens.track_display;
-            horizontal-alignment: start;
-        }
-
-        if root.hint != "": Text {
-                text: root.hint;
-                color: Tokens.text_muted;
-                font-size: Tokens.fs_micro;
-                horizontal-alignment: start;
-            }
-
-        if root.show-bar: Rectangle {
-                height: 4px;
-                border-radius: 2px;
-                background: #FFFFFF14;
-
-                Rectangle {
-                    width: parent.width * root.bar-fraction;
-                    height: 4px;
-                    border-radius: 2px;
-                    background: root.tone == "success" ? Tokens.success
-                        : root.tone == "warning" ? Tokens.warning
-                        : root.tone == "danger" ? Tokens.danger
-                        : Tokens.accent_soft;
-                }
-        }
-    }
-}
-
-/// Title plus optional explanatory line, used at the top of every section.
-export component SectionHeader inherits Rectangle {
+/// The page heading and its explanatory line.
+export component PageTitle inherits Rectangle {
     in property <string> title: "";
     in property <string> subtitle: "";
 
-    height: root.subtitle != "" ? 46px : 26px;
+    min-height: root.subtitle != "" ? 60px : 38px;
+
+    VerticalLayout {
+        spacing: 4px;
+
+        Text {
+            text: root.title;
+            color: Tokens.text_primary;
+            font-size: Tokens.fs_page_heading;
+            font-weight: Tokens.weight_semibold;
+            letter-spacing: Tokens.track_heading;
+            horizontal-alignment: start;
+        }
+
+        if root.subtitle != "": Text {
+                text: root.subtitle;
+                color: Tokens.text_muted;
+                font-size: Tokens.fs_description;
+                horizontal-alignment: start;
+            }
+    }
+}
+
+/// A section heading and its explanatory line.
+export component SectionTitle inherits Rectangle {
+    in property <string> title: "";
+    in property <string> subtitle: "";
+
+    min-height: root.subtitle != "" ? 46px : 26px;
 
     VerticalLayout {
         spacing: 2px;
@@ -171,41 +82,60 @@ export component SectionHeader inherits Rectangle {
         Text {
             text: root.title;
             color: Tokens.text_primary;
-            font-size: Tokens.fs_heading;
+            font-size: Tokens.fs_section_heading;
             font-weight: Tokens.weight_semibold;
-            letter-spacing: Tokens.track_display;
             horizontal-alignment: start;
         }
 
         if root.subtitle != "": Text {
                 text: root.subtitle;
                 color: Tokens.text_muted;
-                font-size: Tokens.fs_small;
-                wrap: word-wrap;
+                font-size: Tokens.fs_meta;
                 horizontal-alignment: start;
             }
     }
 }
 
-/// A label/value pair used for dense factual rows.
+/// Text that must stay left to right: paths, URLs, model identifiers, code.
+export component CodeText inherits Text {
+    in property <string> value: "";
+
+    text: root.value;
+    color: Tokens.text_secondary;
+    font-family: Tokens.font_mono;
+    font-size: Tokens.fs_meta;
+    horizontal-alignment: start;
+}
+
+// ---------------------------------------------------------------------------
+// Data rows
+// ---------------------------------------------------------------------------
+
+/// A label and a value on one line. The value is right aligned so a column of
+/// values reads as a column.
 export component KeyValueRow inherits Rectangle {
     in property <string> key: "";
     in property <string> value: "";
-    in property <string> tone: "neutral"; // neutral | success | warning | danger | accent | code
+    /// neutral | success | warning | danger | info | code
+    in property <string> tone: "neutral";
     in property <bool> wrap-value: false;
+    in property <bool> mono-value: false;
+    in property <length> row-height: 26px;
 
-    height: root.wrap-value ? 44px : 24px;
+    min-height: root.wrap-value ? 46px : row-height;
+    max-height: root.wrap-value ? 400px : row-height;
 
     HorizontalLayout {
-        spacing: Tokens.sp_md;
+        spacing: Tokens.sp_lg;
         alignment: start;
-        cross-axis-alignment: start;
+        cross-axis-alignment: center;
 
         Text {
             text: root.key;
             color: Tokens.text_muted;
-            font-size: Tokens.fs_small;
+            font-size: Tokens.fs_body;
             horizontal-alignment: start;
+            vertical-alignment: center;
         }
 
         Text {
@@ -213,22 +143,599 @@ export component KeyValueRow inherits Rectangle {
             color: root.tone == "success" ? Tokens.success
                 : root.tone == "warning" ? Tokens.warning
                 : root.tone == "danger" ? Tokens.danger
-                : root.tone == "accent" ? Tokens.accent_soft
-                : root.tone == "code" ? Tokens.text_code
+                : root.tone == "info" ? Tokens.info
                 : Tokens.text_primary;
-            font-size: Tokens.fs_small;
-            font-family: root.tone == "code" ? Tokens.font_mono : "";
-            font-weight: Tokens.weight_medium;
+            font-family: root.mono-value ? Tokens.font_mono : "";
+            font-size: Tokens.fs_body;
+            font-weight: root.tone == "neutral" ? Tokens.weight_regular : Tokens.weight_medium;
             wrap: root.wrap-value ? word-wrap : no-wrap;
-            horizontal-alignment: start;
+            horizontal-alignment: end;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+    }
+}
+
+/// A large, scannable number with its label.
+export component MetricRow inherits Rectangle {
+    in property <string> label: "";
+    in property <string> value: "";
+    in property <string> hint: "";
+    /// neutral | success | warning | danger | info
+    in property <string> tone: "neutral";
+    in property <bool> large: false;
+
+    min-height: 56px;
+
+    HorizontalLayout {
+        spacing: Tokens.sp_lg;
+        alignment: start;
+        cross-axis-alignment: center;
+
+        VerticalLayout {
+            spacing: 2px;
+            horizontal-stretch: 1;
+
+            Text {
+                text: root.label;
+                color: Tokens.text_muted;
+                font-size: Tokens.fs_meta;
+                horizontal-alignment: start;
+            }
+
+            if root.hint != "": Text {
+                    text: root.hint;
+                    color: Tokens.text_muted;
+                    font-size: Tokens.fs_meta;
+                    horizontal-alignment: start;
+                }
+        }
+
+        Text {
+            text: root.value;
+            color: root.tone == "success" ? Tokens.success
+                : root.tone == "warning" ? Tokens.warning
+                : root.tone == "danger" ? Tokens.danger
+                : root.tone == "info" ? Tokens.info
+                : Tokens.text_primary;
+            font-size: root.large ? Tokens.fs_metric : Tokens.fs_section_heading;
+            font-weight: Tokens.weight_semibold;
+            horizontal-alignment: end;
+            vertical-alignment: center;
         }
     }
 }
 
 // ---------------------------------------------------------------------------
-// Controls
+// Status
 // ---------------------------------------------------------------------------
 
+/// A small filled circle that reports a state.
+export component StatusDot inherits Rectangle {
+    /// neutral | success | warning | danger | info
+    in property <string> tone: "neutral";
+    in property <length> dot-size: 8px;
+
+    min-width: dot-size;
+    max-width: dot-size;
+    min-height: dot-size;
+    max-height: dot-size;
+    border-radius: dot-size / 2;
+    background: root.tone == "success" ? Tokens.success
+        : root.tone == "warning" ? Tokens.warning
+        : root.tone == "danger" ? Tokens.danger
+        : root.tone == "info" ? Tokens.info
+        : Tokens.neutral;
+}
+
+/// A dot followed by a short state label.
+export component StatusPill inherits Rectangle {
+    in property <string> label: "";
+    /// neutral | success | warning | danger | info
+    in property <string> tone: "neutral";
+
+    min-height: 26px;
+    max-height: 26px;
+
+    HorizontalLayout {
+        spacing: Tokens.sp_sm;
+        alignment: start;
+        cross-axis-alignment: center;
+
+        StatusDot {
+            tone: root.tone;
+            dot-size: 7px;
+        }
+
+        Text {
+            text: root.label;
+            color: root.tone == "success" ? Tokens.success
+                : root.tone == "warning" ? Tokens.warning
+                : root.tone == "danger" ? Tokens.danger
+                : root.tone == "info" ? Tokens.info
+                : Tokens.text_secondary;
+            font-size: Tokens.fs_meta;
+            font-weight: Tokens.weight_medium;
+            vertical-alignment: center;
+            horizontal-alignment: start;
+        }
+    }
+}
+
+/// A small, quiet tag used for states such as Active or Loaded.
+export component Badge inherits Rectangle {
+    in property <string> label: "";
+    /// neutral | success | warning | danger | info
+    in property <string> tone: "neutral";
+
+    min-height: 22px;
+    max-height: 22px;
+    border-radius: Tokens.r_xs;
+    background: root.tone == "success" ? Tokens.surface_active
+        : root.tone == "warning" ? Tokens.surface_active
+        : root.tone == "danger" ? Tokens.surface_active
+        : root.tone == "info" ? Tokens.surface_active
+        : Tokens.surface_hover;
+
+    HorizontalLayout {
+        padding-left: Tokens.sp_sm;
+        padding-right: Tokens.sp_sm;
+        alignment: center;
+        cross-axis-alignment: center;
+
+        Text {
+            text: root.label;
+            color: root.tone == "success" ? Tokens.success
+                : root.tone == "warning" ? Tokens.warning
+                : root.tone == "danger" ? Tokens.danger
+                : root.tone == "info" ? Tokens.info
+                : Tokens.text_secondary;
+            font-size: Tokens.fs_meta;
+            font-weight: Tokens.weight_medium;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}
+
+/// An inline message strip for the result of the last action.
+export component NoticeBar inherits Rectangle {
+    in property <string> message: "";
+    /// neutral | success | warning | danger | info
+    in property <string> tone: "neutral";
+    in property <string> icon: "";
+
+    min-height: 36px;
+    border-radius: Tokens.r_sm;
+    background: Tokens.surface_hover;
+
+    HorizontalLayout {
+        padding-left: Tokens.sp_md;
+        padding-right: Tokens.sp_md;
+        spacing: Tokens.sp_sm;
+        alignment: start;
+        cross-axis-alignment: center;
+
+        if root.icon != "": Icon {
+                name: root.icon;
+                size: 16px;
+                weight: 1.7px;
+                color: root.tone == "success" ? Tokens.success
+                    : root.tone == "warning" ? Tokens.warning
+                    : root.tone == "danger" ? Tokens.danger
+                    : root.tone == "info" ? Tokens.info
+                    : Tokens.text_muted;
+            }
+
+        Text {
+            text: root.message;
+            color: root.tone == "success" ? Tokens.success
+                : root.tone == "warning" ? Tokens.warning
+                : root.tone == "danger" ? Tokens.danger
+                : root.tone == "info" ? Tokens.info
+                : Tokens.text_secondary;
+            font-size: Tokens.fs_meta;
+            wrap: word-wrap;
+            horizontal-alignment: start;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Buttons
+// ---------------------------------------------------------------------------
+
+/// The main action: a solid fill with high contrast text.
+export component PrimaryButton inherits Rectangle {
+    in property <string> label: "";
+    in property <string> icon: "";
+    in property <bool> enabled: true;
+    in property <bool> busy: false;
+    in property <length> control-height: Tokens.button_h;
+    callback clicked();
+
+    property <bool> hover: touch.has-hover;
+    property <bool> active: touch.pressed;
+
+    min-height: control-height;
+    max-height: control-height;
+    border-radius: Tokens.r_sm;
+    background: !root.enabled ? Tokens.surface_hover
+        : root.active ? Tokens.surface_active
+        : root.hover ? Tokens.button_primary
+        : Tokens.button_primary;
+    border-width: key-scope.has-focus ? 2px : 0px;
+    border-color: Tokens.focus;
+    opacity: root.enabled ? 1 : 0.55;
+
+    HorizontalLayout {
+        padding-left: Tokens.sp_lg;
+        padding-right: Tokens.sp_lg;
+        spacing: Tokens.sp_sm;
+        alignment: center;
+        cross-axis-alignment: center;
+
+        if root.icon != "": Icon {
+                name: root.icon;
+                size: 16px;
+                weight: 1.8px;
+                color: Tokens.button_primary_text;
+            }
+
+        if root.label != "": Text {
+                text: root.label;
+                color: Tokens.button_primary_text;
+                font-size: Tokens.fs_body;
+                font-weight: Tokens.weight_medium;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+    }
+
+    key-scope := FocusScope {
+        enabled: root.enabled && !root.busy;
+
+        KeyBinding {
+            keys: @keys(Return);
+            activated => {
+                if (root.enabled && !root.busy) {
+                    root.clicked();
+                }
+            }
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled && !root.busy;
+        mouse-cursor: pointer;
+        clicked => {
+            key-scope.focus();
+            root.clicked();
+        }
+    }
+}
+
+/// A neutral action that sits next to the main one.
+export component SecondaryButton inherits Rectangle {
+    in property <string> label: "";
+    in property <string> icon: "";
+    in property <bool> enabled: true;
+    in property <length> control-height: Tokens.button_h;
+    callback clicked();
+
+    property <bool> hover: touch.has-hover;
+    property <bool> active: touch.pressed;
+
+    min-height: control-height;
+    max-height: control-height;
+    border-radius: Tokens.r_sm;
+    background: root.active ? Tokens.surface_active
+        : root.hover ? Tokens.surface_hover
+        : Tokens.button_secondary;
+    border-width: key-scope.has-focus ? 2px : 0px;
+    border-color: Tokens.focus;
+    opacity: root.enabled ? 1 : 0.55;
+
+    HorizontalLayout {
+        padding-left: Tokens.sp_lg;
+        padding-right: Tokens.sp_lg;
+        spacing: Tokens.sp_sm;
+        alignment: center;
+        cross-axis-alignment: center;
+
+        if root.icon != "": Icon {
+                name: root.icon;
+                size: 16px;
+                weight: 1.8px;
+                color: Tokens.button_secondary_text;
+            }
+
+        if root.label != "": Text {
+                text: root.label;
+                color: Tokens.button_secondary_text;
+                font-size: Tokens.fs_body;
+                font-weight: Tokens.weight_medium;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+    }
+
+    key-scope := FocusScope {
+        enabled: root.enabled;
+
+        KeyBinding {
+            keys: @keys(Return);
+            activated => {
+                if (root.enabled) {
+                    root.clicked();
+                }
+            }
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            key-scope.focus();
+            root.clicked();
+        }
+    }
+}
+
+/// A quiet action that only shows its label until it is hovered.
+export component GhostButton inherits Rectangle {
+    in property <string> label: "";
+    in property <string> icon: "";
+    in property <bool> enabled: true;
+    in property <length> control-height: Tokens.button_h;
+    callback clicked();
+
+    property <bool> hover: touch.has-hover;
+
+    min-height: control-height;
+    max-height: control-height;
+    border-radius: Tokens.r_sm;
+    background: root.hover ? Tokens.surface_hover : transparent;
+    opacity: root.enabled ? 1 : 0.55;
+
+    HorizontalLayout {
+        padding-left: Tokens.sp_md;
+        padding-right: Tokens.sp_md;
+        spacing: Tokens.sp_sm;
+        alignment: center;
+        cross-axis-alignment: center;
+
+        if root.icon != "": Icon {
+                name: root.icon;
+                size: 16px;
+                weight: 1.8px;
+                color: Tokens.text_secondary;
+            }
+
+        if root.label != "": Text {
+                text: root.label;
+                color: Tokens.text_secondary;
+                font-size: Tokens.fs_body;
+                font-weight: Tokens.weight_medium;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+    }
+
+    key-scope := FocusScope {
+        enabled: root.enabled;
+
+        KeyBinding {
+            keys: @keys(Return);
+            activated => {
+                if (root.enabled) {
+                    root.clicked();
+                }
+            }
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            key-scope.focus();
+            root.clicked();
+        }
+    }
+}
+
+/// A destructive action. Semantic colour is used only here.
+export component DangerButton inherits Rectangle {
+    in property <string> label: "";
+    in property <string> icon: "";
+    in property <bool> enabled: true;
+    in property <length> control-height: Tokens.button_h;
+    callback clicked();
+
+    property <bool> hover: touch.has-hover;
+
+    min-height: control-height;
+    max-height: control-height;
+    border-radius: Tokens.r_sm;
+    background: root.hover ? Tokens.button_danger : transparent;
+    border-width: 1px;
+    border-color: Tokens.button_danger_text;
+    opacity: root.enabled ? 1 : 0.55;
+
+    HorizontalLayout {
+        padding-left: Tokens.sp_md;
+        padding-right: Tokens.sp_md;
+        spacing: Tokens.sp_sm;
+        alignment: center;
+        cross-axis-alignment: center;
+
+        if root.icon != "": Icon {
+                name: root.icon;
+                size: 16px;
+                weight: 1.8px;
+                color: Tokens.button_danger_text;
+            }
+
+        if root.label != "": Text {
+                text: root.label;
+                color: Tokens.button_danger_text;
+                font-size: Tokens.fs_body;
+                font-weight: Tokens.weight_medium;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+    }
+
+    key-scope := FocusScope {
+        enabled: root.enabled;
+
+        KeyBinding {
+            keys: @keys(Return);
+            activated => {
+                if (root.enabled) {
+                    root.clicked();
+                }
+            }
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            key-scope.focus();
+            root.clicked();
+        }
+    }
+}
+
+/// A square button that carries only an icon.
+export component IconButton inherits Rectangle {
+    in property <string> icon: "";
+    in property <string> tooltip: "";
+    in property <bool> enabled: true;
+    in property <length> control-size: 34px;
+    callback clicked();
+
+    property <bool> hover: touch.has-hover;
+    /// True while the pointer rests on the button.
+    out property <bool> hovered: touch.has-hover;
+
+    min-width: control-size;
+    max-width: control-size;
+    min-height: control-size;
+    max-height: control-size;
+    border-radius: Tokens.r_sm;
+    background: root.hover ? Tokens.surface_hover : transparent;
+    border-width: key-scope.has-focus ? 2px : 0px;
+    border-color: Tokens.focus;
+    opacity: root.enabled ? 1 : 0.55;
+
+    Icon {
+        name: root.icon;
+        size: 18px;
+        weight: 1.7px;
+        color: Tokens.text_secondary;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+
+    key-scope := FocusScope {
+        enabled: root.enabled;
+
+        KeyBinding {
+            keys: @keys(Return);
+            activated => {
+                if (root.enabled) {
+                    root.clicked();
+                }
+            }
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            key-scope.focus();
+            root.clicked();
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Inputs
+// ---------------------------------------------------------------------------
+
+/// A text field. The placeholder is drawn behind the input, because Slint's
+/// `TextInput` has no placeholder of its own.
+export component TextField inherits Rectangle {
+    in property <string> placeholder: "";
+    in property <bool> multiline: false;
+    in property <bool> mono: false;
+    in property <bool> read-only: false;
+    in property <bool> enabled: true;
+    in property <length> control-height: Tokens.input_h;
+    in-out property <string> text: "";
+    callback accepted();
+
+    // The width comes from the layout the field sits in. The content never
+    // decides the width of the field, so the field can grow with the window.
+    horizontal-stretch: 1;
+    vertical-stretch: 0;
+
+    min-height: control-height;
+    max-height: control-height;
+    border-radius: Tokens.r_sm;
+    background: Tokens.surface_sunken;
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: input.has-focus ? Tokens.focus : Tokens.outline;
+    opacity: root.enabled ? 1 : 0.6;
+
+    HorizontalLayout {
+        padding-left: Tokens.sp_md;
+        padding-right: Tokens.sp_md;
+        padding-top: root.multiline ? Tokens.sp_md : 0;
+        padding-bottom: root.multiline ? Tokens.sp_md : 0;
+        spacing: 0;
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.placeholder;
+            color: Tokens.text_muted;
+            font-family: root.mono ? Tokens.font_mono : "";
+            font-size: Tokens.fs_body;
+            vertical-alignment: root.multiline ? top : center;
+            visible: root.text == "";
+            wrap: root.multiline ? word-wrap : no-wrap;
+        }
+
+        input := TextInput {
+            horizontal-stretch: 1;
+            text <=> root.text;
+            font-family: root.mono ? Tokens.font_mono : "";
+            font-size: Tokens.fs_body;
+            color: Tokens.text_primary;
+            selection-foreground-color: Tokens.button_primary_text;
+            selection-background-color: Tokens.focus;
+            wrap: root.multiline ? word-wrap : no-wrap;
+            single-line: !root.multiline;
+            read-only: root.read-only;
+            enabled: root.enabled;
+            vertical-alignment: root.multiline ? top : center;
+            horizontal-alignment: start;
+            accepted => {
+                root.accepted();
+            }
+        }
+    }
+}
+
+/// A switch. The knob moves, the colour changes, nothing else does.
 export component Toggle inherits Rectangle {
     in-out property <bool> checked: false;
     in property <bool> enabled: true;
@@ -236,23 +743,26 @@ export component Toggle inherits Rectangle {
 
     property <bool> hover: touch.has-hover;
 
-    width: 44px;
-    height: 24px;
+    min-width: 40px;
+    max-width: 40px;
+    min-height: 24px;
+    max-height: 24px;
     border-radius: Tokens.r_pill;
-    background: !root.enabled ? #FFFFFF10
-        : root.checked ? Tokens.accent
-        : root.hover ? #FFFFFF1C
-        : #FFFFFF12;
+    background: !root.enabled ? Tokens.surface_hover
+        : root.checked ? Tokens.text_primary
+        : root.hover ? Tokens.surface_active
+        : Tokens.surface_sunken;
     border-width: 1px;
-    border-color: root.checked ? #528CFF55 : #FFFFFF14;
+    border-color: root.checked ? Tokens.text_primary : Tokens.outline;
+    opacity: root.enabled ? 1 : 0.55;
 
     Rectangle {
-        x: root.checked ? 21px : 3px;
+        x: root.checked ? 19px : 3px;
         y: 3px;
-        width: 18px;
-        height: 18px;
-        border-radius: 9px;
-        background: root.checked ? #FFFFFF : Tokens.text_secondary;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: root.checked ? Tokens.background : Tokens.text_secondary;
     }
 
     touch := TouchArea {
@@ -265,7 +775,7 @@ export component Toggle inherits Rectangle {
     }
 }
 
-/// A labelled switch row: title, description and a toggle.
+/// A labelled switch with an explanation underneath.
 export component SwitchRow inherits Rectangle {
     in property <string> title: "";
     in property <string> description: "";
@@ -273,7 +783,7 @@ export component SwitchRow inherits Rectangle {
     in property <bool> enabled: true;
     callback toggled();
 
-    height: root.description != "" ? 56px : 34px;
+    min-height: root.description != "" ? 58px : 36px;
 
     HorizontalLayout {
         spacing: Tokens.sp_lg;
@@ -287,18 +797,18 @@ export component SwitchRow inherits Rectangle {
             Text {
                 text: root.title;
                 color: root.enabled ? Tokens.text_primary : Tokens.text_muted;
-                font-size: Tokens.fs_body;
+                font-size: Tokens.fs_label;
                 font-weight: Tokens.weight_medium;
                 horizontal-alignment: start;
             }
 
             if root.description != "": Text {
-                text: root.description;
-                color: Tokens.text_muted;
-                font-size: Tokens.fs_small;
-                wrap: word-wrap;
-                horizontal-alignment: start;
-            }
+                    text: root.description;
+                    color: Tokens.text_muted;
+                    font-size: Tokens.fs_meta;
+                    wrap: word-wrap;
+                    horizontal-alignment: start;
+                }
         }
 
         Toggle {
@@ -311,204 +821,208 @@ export component SwitchRow inherits Rectangle {
     }
 }
 
-export component TextField inherits Rectangle {
-    in property <string> placeholder: "";
-    in property <bool> multiline: false;
-    in property <bool> mono: false;
-    in property <bool> read-only: false;
-    in property <length> control-height: 38px;
-    in-out property <string> text: "";
+/// A settings row: a label, an explanation and a control on the far side.
+export component SettingRow inherits Rectangle {
+    in property <string> title: "";
+    in property <string> description: "";
+    in property <length> row-height: 64px;
 
-    height: root.multiline ? root.control-height : root.control-height;
-    border-radius: Tokens.r_sm;
-    background: Tokens.glass_sunken;
-    border-width: 1px;
-    border-color: #FFFFFF1A;
+    min-height: row-height;
 
-    TextInput {
-        x: 12px;
-        y: 0px;
-        width: parent.width - 24px;
-        height: parent.height;
-        text <=> root.text;
-        // placeholder-text not supported by TextInput; omitted
-        font-size: Tokens.fs_body;
-        font-family: root.mono ? Tokens.font_mono : "";
-        color: Tokens.text_primary;
-        selection-foreground-color: Tokens.text_on_accent;
-        selection-background-color: Tokens.accent;
-        wrap: root.multiline ? word-wrap : no-wrap;
-        read-only: root.read-only;
-        vertical-alignment: center;
+    HorizontalLayout {
+        spacing: Tokens.sp_xl;
+        alignment: start;
+        cross-axis-alignment: center;
+
+        VerticalLayout {
+            spacing: 3px;
+            horizontal-stretch: 1;
+
+            Text {
+                text: root.title;
+                color: Tokens.text_primary;
+                font-size: Tokens.fs_label;
+                font-weight: Tokens.weight_medium;
+                horizontal-alignment: start;
+                wrap: word-wrap;
+            }
+
+            if root.description != "": Text {
+                    text: root.description;
+                    color: Tokens.text_muted;
+                    font-size: Tokens.fs_meta;
+                    wrap: word-wrap;
+                    horizontal-alignment: start;
+                }
+        }
+
+        @children
     }
 }
 
 /// A segmented control for a small set of mutually exclusive options.
-export component SliderControl inherits Rectangle {
-    in property <string> label: "";
-    in property <float> minimum: 0;
-    in property <float> maximum: 100;
-    in-out property <float> value: 0;
-    in property <string> readout: "";
+export component SegmentedControl inherits Rectangle {
+    in property <[string]> options: [];
+    in-out property <int> selected: 0;
     in property <bool> enabled: true;
-    callback changed(float);
+    callback selected-changed(int);
 
-    height: 44px;
+    min-height: 36px;
+    max-height: 36px;
+    border-radius: Tokens.r_sm;
+    background: Tokens.surface_sunken;
+    border-width: 1px;
+    border-color: Tokens.outline;
+    opacity: root.enabled ? 1 : 0.55;
 
     HorizontalLayout {
-        spacing: Tokens.sp_md;
+        spacing: 0;
         alignment: start;
-        cross-axis-alignment: center;
 
-        Text {
-            text: root.label;
-            color: Tokens.text_secondary;
-            font-size: Tokens.fs_small;
-            horizontal-alignment: start;
-        }
+        for option[index] in root.options: Rectangle {
+                width: parent.width / root.options.length;
+                height: parent.height;
+                border-radius: Tokens.r_sm;
+                background: index == root.selected ? Tokens.surface_active : transparent;
 
-        Rectangle {
-            height: 6px;
-            border-radius: 3px;
-            background: #FFFFFF14;
-            horizontal-stretch: 1;
+                Text {
+                    text: option;
+                    color: index == root.selected ? Tokens.text_primary : Tokens.text_muted;
+                    font-size: Tokens.fs_meta;
+                    font-weight: index == root.selected ? Tokens.weight_medium : Tokens.weight_regular;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
 
-            Rectangle {
-                width: parent.width * ((root.value - root.minimum) / (root.maximum - root.minimum));
-                height: 6px;
-                border-radius: 3px;
-                background: Tokens.accent;
-            }
-
-            Rectangle {
-                x: parent.width * ((root.value - root.minimum) / (root.maximum - root.minimum)) - 7px;
-                y: -4px;
-                width: 14px;
-                height: 14px;
-                border-radius: 7px;
-                background: Tokens.text_primary;
-            }
-
-            touch := TouchArea {
-                enabled: root.enabled;
-                mouse-cursor: pointer;
-                clicked => {
-                    root.value = root.minimum + (root.maximum - root.minimum) * (touch.mouse-x / touch.width);
-                    root.changed(root.value);
+                touch := TouchArea {
+                    enabled: root.enabled;
+                    mouse-cursor: pointer;
+                    clicked => {
+                        if (index != root.selected) {
+                            root.selected = index;
+                            root.selected-changed(index);
+                        }
+                    }
                 }
             }
-        }
-
-        Text {
-            text: root.readout;
-            color: Tokens.text_primary;
-            font-size: Tokens.fs_small;
-            font-weight: Tokens.weight_medium;
-            horizontal-alignment: end;
-        }
     }
 }
 
+/// A horizontal progress bar.
 export component ProgressBar inherits Rectangle {
     in property <float> fraction: 0;
-    in property <string> tone: "accent";
+    /// neutral | success | warning | danger | info
+    in property <string> tone: "info";
 
-    height: 6px;
+    min-height: 5px;
+    max-height: 5px;
     border-radius: 3px;
-    background: #FFFFFF12;
+    background: Tokens.surface_hover;
 
     Rectangle {
         width: parent.width * root.fraction;
-        height: 6px;
+        height: 5px;
         border-radius: 3px;
         background: root.tone == "success" ? Tokens.success
             : root.tone == "warning" ? Tokens.warning
             : root.tone == "danger" ? Tokens.danger
-            : Tokens.accent_soft;
+            : root.tone == "neutral" ? Tokens.neutral
+            : Tokens.info;
     }
 }
-
-// ---------------------------------------------------------------------------
-// Feedback
-// ---------------------------------------------------------------------------
 
 /// Shown when a list has no content yet.
 export component EmptyState inherits Rectangle {
     in property <string> icon: "";
     in property <string> title: "";
     in property <string> body: "";
+    in property <length> state-height: 150px;
 
-    height: 190px;
+    min-height: state-height;
 
     VerticalLayout {
-        padding: Tokens.sp_lg;
         spacing: Tokens.sp_sm;
         alignment: center;
         cross-axis-alignment: center;
 
         if root.icon != "": Icon {
                 name: root.icon;
-                size: 34px;
+                size: 28px;
                 weight: 1.4px;
-                color: Tokens.text_faint;
+                color: Tokens.text_muted;
             }
 
         Text {
             text: root.title;
             color: Tokens.text_secondary;
             font-size: Tokens.fs_body;
-            font-weight: Tokens.weight_semibold;
+            font-weight: Tokens.weight_medium;
             horizontal-alignment: center;
         }
 
         if root.body != "": Text {
                 text: root.body;
                 color: Tokens.text_muted;
-                font-size: Tokens.fs_small;
-                wrap: word-wrap;
+                font-size: Tokens.fs_meta;
                 horizontal-alignment: center;
+                wrap: word-wrap;
             }
     }
 }
 
-/// A transient message strip.
-export component Toast inherits Rectangle {
-    in property <string> message: "";
-    in property <string> tone: "neutral"; // neutral | success | warning | danger | info
-    callback dismissed();
+// ---------------------------------------------------------------------------
+// Navigation
+// ---------------------------------------------------------------------------
 
-    height: 40px;
+/// One entry of the navigation column.
+///
+/// The active entry is marked by a soft, integrated background highlight and
+/// by the weight of its label. There is no accent strip, no border and no
+/// separator line beside the navigation.
+export component NavItem inherits Rectangle {
+    in property <string> icon: "";
+    in property <string> label: "";
+    in property <bool> active: false;
+    in property <bool> compact: false;
+    callback clicked();
+
+    property <bool> hover: touch.has-hover;
+
+    min-height: Tokens.nav_item;
+    max-height: Tokens.nav_item;
     border-radius: Tokens.r_sm;
-    background: root.tone == "success" ? #46C08B1F
-        : root.tone == "warning" ? #E3A94F1F
-        : root.tone == "danger" ? #E4636B1F
-        : root.tone == "info" ? #6FA8FF1F
-        : #FFFFFF0F;
-    border-width: 1px;
-    border-color: root.tone == "success" ? #46C08B44
-        : root.tone == "warning" ? #E3A94F44
-        : root.tone == "danger" ? #E4636B44
-        : root.tone == "info" ? #6FA8FF44
-        : #FFFFFF1A;
+    background: root.active ? Tokens.surface_active
+        : root.hover ? Tokens.surface_hover
+        : transparent;
 
     HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 10px;
-        spacing: Tokens.sp_sm;
-        alignment: start;
+        padding-left: root.compact ? 0 : Tokens.sp_md;
+        padding-right: Tokens.sp_md;
+        spacing: Tokens.sp_md;
+        alignment: root.compact ? center : start;
         cross-axis-alignment: center;
 
-        Text {
-            text: root.message;
-            color: root.tone == "success" ? Tokens.success
-                : root.tone == "warning" ? Tokens.warning
-                : root.tone == "danger" ? Tokens.danger
-                : root.tone == "info" ? Tokens.info
-                : Tokens.text_secondary;
-            font-size: Tokens.fs_small;
-            wrap: word-wrap;
-            horizontal-alignment: start;
+        Icon {
+            name: root.icon;
+            size: 18px;
+            weight: root.active ? 1.9px : 1.7px;
+            color: root.active ? Tokens.text_primary : Tokens.text_secondary;
         }
 
+        if !root.compact: Text {
+                text: root.label;
+                color: root.active ? Tokens.text_primary : Tokens.text_secondary;
+                font-size: Tokens.fs_nav;
+                font-weight: root.active ? Tokens.weight_medium : Tokens.weight_regular;
+                vertical-alignment: center;
+                horizontal-alignment: start;
+            }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
     }
 }

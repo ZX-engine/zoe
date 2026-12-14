@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StreamingInfo {
     pub model_path: String,
+    pub shard_count: u32,
     pub architecture: String,
     pub parameter_count: u64,
     pub requested_context: u32,
@@ -59,6 +60,13 @@ pub struct StreamingTelemetry {
     cancellations: AtomicU64,
     read_errors: AtomicU64,
     execution_errors: AtomicU64,
+    generations: AtomicU64,
+    last_prompt_tokens: AtomicU64,
+    last_generated_tokens: AtomicU64,
+    last_prefill_micros: AtomicU64,
+    last_ttft_micros: AtomicU64,
+    last_decode_micros: AtomicU64,
+    last_total_micros: AtomicU64,
 }
 
 impl StreamingTelemetry {
@@ -78,6 +86,13 @@ impl StreamingTelemetry {
             cancellations: AtomicU64::new(0),
             read_errors: AtomicU64::new(0),
             execution_errors: AtomicU64::new(0),
+            generations: AtomicU64::new(0),
+            last_prompt_tokens: AtomicU64::new(0),
+            last_generated_tokens: AtomicU64::new(0),
+            last_prefill_micros: AtomicU64::new(0),
+            last_ttft_micros: AtomicU64::new(0),
+            last_decode_micros: AtomicU64::new(0),
+            last_total_micros: AtomicU64::new(0),
         }
     }
 
@@ -139,6 +154,35 @@ impl StreamingTelemetry {
         self.execution_errors.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// Record the measured timing of the most recent completed generation.
+    ///
+    /// `prefill` covers tokenization and prompt processing up to the final
+    /// logits; `ttft` additionally includes the first token selection; `decode`
+    /// is the remainder of the token loop.
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_generation(
+        &self,
+        prefill_micros: u64,
+        ttft_micros: u64,
+        decode_micros: u64,
+        total_micros: u64,
+        prompt_tokens: u64,
+        generated_tokens: u64,
+    ) {
+        self.generations.fetch_add(1, Ordering::Relaxed);
+        self.last_prompt_tokens
+            .store(prompt_tokens, Ordering::Relaxed);
+        self.last_generated_tokens
+            .store(generated_tokens, Ordering::Relaxed);
+        self.last_prefill_micros
+            .store(prefill_micros, Ordering::Relaxed);
+        self.last_ttft_micros.store(ttft_micros, Ordering::Relaxed);
+        self.last_decode_micros
+            .store(decode_micros, Ordering::Relaxed);
+        self.last_total_micros
+            .store(total_micros, Ordering::Relaxed);
+    }
+
     pub fn snapshot(&self) -> StreamingStats {
         StreamingStats {
             info: self.info.clone(),
@@ -155,6 +199,13 @@ impl StreamingTelemetry {
             cancellations: self.cancellations.load(Ordering::Relaxed),
             read_errors: self.read_errors.load(Ordering::Relaxed),
             execution_errors: self.execution_errors.load(Ordering::Relaxed),
+            generations: self.generations.load(Ordering::Relaxed),
+            last_prompt_tokens: self.last_prompt_tokens.load(Ordering::Relaxed),
+            last_generated_tokens: self.last_generated_tokens.load(Ordering::Relaxed),
+            last_prefill_micros: self.last_prefill_micros.load(Ordering::Relaxed),
+            last_ttft_micros: self.last_ttft_micros.load(Ordering::Relaxed),
+            last_decode_micros: self.last_decode_micros.load(Ordering::Relaxed),
+            last_total_micros: self.last_total_micros.load(Ordering::Relaxed),
         }
     }
 }
@@ -176,4 +227,73 @@ pub struct StreamingStats {
     pub cancellations: u64,
     pub read_errors: u64,
     pub execution_errors: u64,
+    /// Number of completed generations observed by this telemetry instance.
+    pub generations: u64,
+    /// Prompt tokens of the most recent generation.
+    pub last_prompt_tokens: u64,
+    /// Tokens produced by the most recent generation.
+    pub last_generated_tokens: u64,
+    /// Tokenization + prompt evaluation time of the most recent generation.
+    pub last_prefill_micros: u64,
+    /// Time from generation start to the first sampled token (includes prefill).
+    pub last_ttft_micros: u64,
+    /// Time spent after the first sampled token until generation returned.
+    pub last_decode_micros: u64,
+    /// End-to-end wall time of the most recent generation.
+    pub last_total_micros: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn info() -> StreamingInfo {
+        StreamingInfo {
+            model_path: "test.gguf".into(),
+            shard_count: 1,
+            architecture: "qwen2".into(),
+            parameter_count: 1,
+            requested_context: 128,
+            effective_context: 128,
+            context_clamped_by_kv_budget: false,
+            n_ctx_train: 128,
+            n_embd: 4,
+            n_layer: 1,
+            n_head: 1,
+            n_head_kv: 1,
+            n_ff: 4,
+            n_vocab: 4,
+            head_dim: 4,
+            max_chunk: 32,
+            rope_type: 0,
+            rope_theta: 10_000.0,
+            rms_eps: 1e-6,
+            threads: 1,
+            kv_bytes: 0,
+            arena_bytes: 0,
+            total_weight_bytes: 1,
+            max_group_bytes: 1,
+            group_count: 1,
+            resident_budget_bytes: 1 << 20,
+            kv_budget_bytes: 1 << 20,
+            pin_output_head: false,
+            pinned_head_bytes: 0,
+            estimated_peak_bytes: 0,
+            read_strategy: "test".into(),
+        }
+    }
+
+    #[test]
+    fn records_the_timing_of_the_last_generation() {
+        let telemetry = StreamingTelemetry::new(info());
+        telemetry.record_generation(120, 180, 900, 1_080, 12, 3);
+        let stats = telemetry.snapshot();
+        assert_eq!(stats.generations, 1);
+        assert_eq!(stats.last_prompt_tokens, 12);
+        assert_eq!(stats.last_generated_tokens, 3);
+        assert_eq!(stats.last_prefill_micros, 120);
+        assert_eq!(stats.last_ttft_micros, 180);
+        assert_eq!(stats.last_decode_micros, 900);
+        assert_eq!(stats.last_total_micros, 1_080);
+    }
 }

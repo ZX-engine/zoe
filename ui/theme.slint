@@ -1,117 +1,144 @@
-// ZOE — Aurora Glass design tokens.
+// ZOE — design tokens.
 //
-// Single source of truth for the colour system, typography scale, spacing
-// scale and corner radii. Every user-facing surface in the application reads
-// its colours from here so the palette can never drift between screens.
+// Single source of truth for the colour system, the typography scale, the
+// spacing scale, the corner radii and the motion timings. Every user-facing
+// surface reads its colours from here, so the dark and the light theme can
+// never drift apart and no component has to hardcode a hex value.
 //
-// The `global` root makes these properties a process-wide singleton: any
-// component can read `Tokens.accent` without the value being threaded through
-// the element tree.
+// The whole theme is switched by one flag: `Tokens.dark`. Every token below is
+// a binding on that flag, so a theme change is instantaneous and needs no
+// restart — Slint re-evaluates the bindings and repaints once.
 //
-// Colour convention
-//   * `#RRGGBB`   opaque colour
-//   * `#RRGGBBAA` colour with an alpha channel (used for glass surfaces)
+// The identity of the product is predominantly monochromatic. The semantic
+// colours are used only where they carry real meaning (healthy, warning,
+// error, informational) and never as decoration.
 
 export global Tokens {
     // ------------------------------------------------------------------
-    // Backgrounds
+    // Theme selection
     // ------------------------------------------------------------------
-    /// Deepest background layer; the base of the aurora gradient.
-    out property <color> bg_deep: #080D20;
-    /// Slightly lifted background used behind the aurora blobs.
-    out property <color> bg_deep_alt: #0B1129;
-    /// Indigo structural tone, used for large panels and the nav rail.
-    out property <color> bg_indigo: #23265A;
+    /// True for the dark theme, false for the light theme.
+    ///
+    /// The shell binds this property to the theme it publishes, so switching
+    /// the theme repaints the whole interface without a restart.
+    in-out property <bool> dark: true;
+
+    /// True when the interface language is written right to left.
+    ///
+    /// Slint has no automatic bidirectional layout, so the shell mirrors the
+    /// few places where the reading direction changes the composition.
+    in-out property <bool> rtl: false;
 
     // ------------------------------------------------------------------
-    // Glass surfaces
+    // Surfaces
     // ------------------------------------------------------------------
-    /// Primary glass panel fill. Semi-transparent so the aurora shows through.
-    out property <color> glass: #101A38D9;
-    /// Raised glass fill, used for controls that sit on top of a panel.
-    out property <color> glass_raised: #16224AEB;
-    /// Sunken glass fill, used for input fields and read-only code blocks.
-    out property <color> glass_sunken: #0A1226BF;
-    /// Very subtle 1px edge that separates a panel from the background.
-    out property <color> glass_edge: #FFFFFF14;
-    /// Stronger edge, used for focused and selected states only.
-    out property <color> glass_edge_strong: #528CFF66;
-    /// Top-edge sheen that makes a panel read as a lit glass surface.
-    out property <color> glass_sheen: #FFFFFF1F;
-    /// Dim layer behind modal dialogs.
-    out property <color> scrim: #04070FCC;
+    /// The window background. The application never draws transparency.
+    out property <color> background: root.dark ? #0D0F12 : #FAFAFB;
+    /// Elevated surfaces: panels, list rows, grouped controls.
+    out property <color> surface: root.dark ? #15181D : #FFFFFF;
+    /// Hover state of an interactive surface.
+    out property <color> surface_hover: root.dark ? #1C2026 : #F0F1F3;
+    /// Selected and pressed state of an interactive surface.
+    out property <color> surface_active: root.dark ? #242830 : #E7E9ED;
+    /// Sunken surface used by inputs and read-only code blocks.
+    out property <color> surface_sunken: root.dark ? #101216 : #F3F4F6;
+
+    /// A hairline separator. Used only where the separation carries meaning.
+    out property <color> divider_subtle: root.dark ? #272C34 : #E7E9ED;
+    /// The outline of inputs and of the few elements that need an edge.
+    out property <color> outline: root.dark ? #2A2F37 : #DFE1E6;
+    /// A faint wash drawn over a hovered row.
+    out property <color> overlay_hover: root.dark ? #FFFFFF0A : #17191D08;
 
     // ------------------------------------------------------------------
-    // Accents
+    // Typography colours
     // ------------------------------------------------------------------
-    /// Primary accent: electric blue.
-    out property <color> accent: #387BFF;
-    /// Softened accent used for large fills and gradients.
-    out property <color> accent_soft: #528CFF;
-    /// Premium violet, the second half of the identity.
-    out property <color> violet: #8B5CF6;
-    /// Soft purple used for tints and secondary highlights.
-    out property <color> violet_soft: #A78BFA;
-    /// Blended blue-violet used for gradient midpoints.
-    out property <color> accent_mix: #6A6BF0;
+    /// Main text.
+    out property <color> text_primary: root.dark ? #F5F6F8 : #17191D;
+    /// Supporting text.
+    out property <color> text_secondary: root.dark ? #A8ADB7 : #606672;
+    /// Metadata and disabled text.
+    out property <color> text_muted: root.dark ? #737A86 : #858B95;
+    /// Text drawn on the primary button fill.
+    out property <color> text_on_primary: root.dark ? #101216 : #FFFFFF;
 
     // ------------------------------------------------------------------
-    // Text
+    // Buttons
     // ------------------------------------------------------------------
-    out property <color> text_primary: #EEF2FB;
-    out property <color> text_secondary: #A6B0CE;
-    out property <color> text_muted: #6E7899;
-    out property <color> text_faint: #4A5372;
-    /// Text placed on a saturated accent fill.
-    out property <color> text_on_accent: #FFFFFF;
-    /// Monospace surface used for URLs, paths and code samples.
-    out property <color> text_code: #9FD0FF;
+    /// Fill of the main action.
+    out property <color> button_primary: root.dark ? #F5F6F8 : #17191D;
+    /// Text of the main action.
+    out property <color> button_primary_text: root.dark ? #101216 : #FFFFFF;
+    /// Fill of the secondary action: a subtle neutral, never an outline.
+    out property <color> button_secondary: root.dark ? #1C2026 : #F0F1F3;
+    /// Text of the secondary action.
+    out property <color> button_secondary_text: root.dark ? #E4E6EB : #2B2F36;
+    /// Fill of a destructive action.
+    out property <color> button_danger: root.dark ? #3A1D20 : #FBE9EA;
+    /// Text of a destructive action.
+    out property <color> button_danger_text: root.dark ? #F09A9F : #A81E24;
 
     // ------------------------------------------------------------------
-    // Semantic states (restrained, never decorative)
+    // Semantic colours
     // ------------------------------------------------------------------
-    out property <color> success: #46C08B;
-    out property <color> success_soft: #46C08B22;
-    out property <color> warning: #E3A94F;
-    out property <color> warning_soft: #E3A94F22;
-    out property <color> danger: #E4636B;
-    out property <color> danger_soft: #E4636B22;
-    out property <color> info: #6FA8FF;
-    out property <color> info_soft: #6FA8FF22;
-    /// Neutral state, used for "unloaded", "idle" and "unavailable".
-    out property <color> neutral: #6E7899;
-    out property <color> neutral_soft: #6E789922;
+    /// A successful operation.
+    out property <color> success: root.dark ? #45B37C : #1B8A50;
+    /// A condition that needs attention.
+    out property <color> warning: root.dark ? #D8A23F : #96660A;
+    /// A failure.
+    out property <color> danger: root.dark ? #E05A62 : #C22A32;
+    /// Informational emphasis and hyperlinks.
+    out property <color> info: root.dark ? #5B8DEF : #2563EB;
+    /// A neutral, inactive state.
+    out property <color> neutral: root.dark ? #737A86 : #858B95;
+    /// The keyboard focus ring.
+    out property <color> focus: root.dark ? #4C7FE0 : #2F6FE4;
 
     // ------------------------------------------------------------------
     // Typography
     // ------------------------------------------------------------------
-    /// Latin typeface; Segoe UI Variable ships with Windows 10 and 11.
+    /// Latin typeface. Segoe UI ships with every supported Windows release;
+    /// Segoe UI Variable is used automatically when the system provides it.
     out property <string> font_latin: "Segoe UI";
-    /// Arabic typeface; Dubai ships with Windows 10 and renders Modern
-    /// Standard Arabic cleanly at UI sizes.
+    /// Arabic typeface. Dubai ships with Windows 10 and 11 and renders
+    /// Modern Standard Arabic cleanly at interface sizes.
     out property <string> font_arabic: "Dubai";
     /// Fallback that covers both scripts on every supported Windows release.
     out property <string> font_fallback: "Tahoma";
-    /// Monospace typeface for paths, URLs and JSON samples.
+    /// Monospace typeface for paths, URLs and code samples.
     out property <string> font_mono: "Consolas";
 
-    out property <length> fs_display: 26px;
-    out property <length> fs_title: 19px;
-    out property <length> fs_heading: 15px;
-    out property <length> fs_body: 13px;
-    out property <length> fs_small: 11.5px;
-    out property <length> fs_micro: 10px;
+    /// The typeface the interface uses in the current language.
+    out property <string> font_ui: root.rtl ? root.font_arabic : root.font_latin;
+
+    /// Application title.
+    out property <length> fs_app_title: 18px;
+    /// Page heading.
+    out property <length> fs_page_heading: 27px;
+    /// Section heading.
+    out property <length> fs_section_heading: 17px;
+    /// Body text.
+    out property <length> fs_body: 14px;
+    /// Navigation text.
+    out property <length> fs_nav: 14px;
+    /// Setting label.
+    out property <length> fs_label: 14px;
+    /// Explanatory text under a label.
+    out property <length> fs_description: 13px;
+    /// Metadata.
+    out property <length> fs_meta: 12px;
+    /// A large telemetry number.
+    out property <length> fs_metric: 26px;
 
     out property <int> weight_regular: 400;
     out property <int> weight_medium: 500;
     out property <int> weight_semibold: 600;
     out property <int> weight_bold: 700;
 
-    /// Slightly tightened tracking for headings; the Latin face renders
-    /// better with a small negative value at display sizes.
-    out property <length> track_display: -0.4px;
-    /// Slightly opened tracking for small caps-style labels.
-    out property <length> track_label: 0.6px;
+    /// Slightly tightened tracking for headings.
+    out property <length> track_heading: -0.3px;
+    /// Slightly opened tracking for small labels.
+    out property <length> track_label: 0.4px;
 
     // ------------------------------------------------------------------
     // Spacing scale
@@ -120,33 +147,56 @@ export global Tokens {
     out property <length> sp_sm: 8px;
     out property <length> sp_md: 12px;
     out property <length> sp_lg: 16px;
-    out property <length> sp_xl: 22px;
-    out property <length> sp_xxl: 30px;
+    out property <length> sp_xl: 24px;
+    out property <length> sp_2xl: 32px;
+    out property <length> sp_3xl: 40px;
 
     // ------------------------------------------------------------------
     // Corner radii
     // ------------------------------------------------------------------
     out property <length> r_xs: 6px;
     out property <length> r_sm: 9px;
-    out property <length> r_md: 13px;
-    out property <length> r_lg: 18px;
-    out property <length> r_xl: 24px;
+    out property <length> r_md: 12px;
+    out property <length> r_lg: 16px;
     out property <length> r_pill: 999px;
 
     // ------------------------------------------------------------------
     // Motion
     // ------------------------------------------------------------------
-    out property <duration> dur_fast: 120ms;
-    out property <duration> dur_base: 200ms;
-    out property <duration> dur_slow: 340ms;
+    /// Hover feedback.
+    out property <duration> dur_hover: 120ms;
+    /// Button feedback.
+    out property <duration> dur_press: 100ms;
+    /// Page and dialog transitions.
+    out property <duration> dur_base: 180ms;
+    /// Expand and collapse.
+    out property <duration> dur_slow: 220ms;
 
     // ------------------------------------------------------------------
     // Layout constants
     // ------------------------------------------------------------------
-    /// Width of the navigation rail when collapsed to icons only.
-    out property <length> rail_collapsed: 74px;
-    /// Width of the navigation rail when the labels are shown.
-    out property <length> rail_expanded: 218px;
+    /// Width of the navigation column when the labels are shown.
+    out property <length> nav_expanded: 204px;
+    /// Width of the navigation column in its compact, icon-only form.
+    out property <length> nav_compact: 64px;
+    /// Outer padding of the main content column.
+    out property <length> content_padding: 28px;
     /// Height of the top command bar.
-    out property <length> topbar: 62px;
+    out property <length> header: 52px;
+    /// Height of one navigation row.
+    out property <length> nav_item: 42px;
+    /// Height of a standard button.
+    out property <length> button_h: 40px;
+    /// Height of the main action button.
+    out property <length> button_primary_h: 42px;
+    /// Height of an input field.
+    out property <length> input_h: 42px;
+    /// Height of one model row.
+    out property <length> model_item_h: 68px;
+    /// Vertical gap between two content sections.
+    out property <length> section_gap: 28px;
+    /// Vertical gap between two setting rows.
+    out property <length> setting_gap: 16px;
+    /// Standard icon size.
+    out property <length> icon: 18px;
 }

@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 use super::errors::OpenAiErrorResponse;
 use super::hf_handlers::{
-    hf_cancel_handler, hf_download_handler, hf_downloads_handler, hf_model_handler, hf_pause_handler,
-    hf_resume_handler, hf_search_handler,
+    hf_cancel_handler, hf_download_handler, hf_downloads_handler, hf_model_handler,
+    hf_pause_handler, hf_resume_handler, hf_search_handler,
 };
 use super::models::{ModelListResponse, ModelObject};
 use crate::app::{AppState, RuntimeSettings};
@@ -51,6 +51,10 @@ pub struct HealthResponse {
 #[derive(Debug, Deserialize)]
 pub struct ImportModelRequest {
     pub path: String,
+    /// Explicit Phase 5 authorization: the combined shard fingerprint of the
+    /// one 14B test artifact. Absent means the default test-stage 1B policy.
+    #[serde(default)]
+    pub authorized_14b_fingerprint: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -632,18 +636,34 @@ async fn import_model_handler(
     let Json(payload) = payload.map_err(|rejection| {
         OpenAiErrorResponse::bad_request(format!("invalid request body: {rejection}"))
     })?;
-    let budget_bytes = {
+    let ImportModelRequest {
+        path,
+        authorized_14b_fingerprint,
+    } = payload;
+    let policy = match authorized_14b_fingerprint {
+        Some(fingerprint) => ModelImportPolicy::phase5_authorized_14b(&fingerprint),
+        None => ModelImportPolicy::test_stage_1b(),
+    };
+    let stage_policy = policy.stage_label.clone();
+
+    let live_budget_bytes = {
         let budget = state.memory_budget.read().await;
         budget.weight_streaming_budget.as_bytes()
     };
-    let path = payload.path;
+    // Compilation validates the largest execution group against this limit,
+    // but allocates nothing. Use the configured streaming cache size when it
+    // is larger than the live memory share so a split model whose output head
+    // exceeds the momentary live share can still be imported; the streaming
+    // loader still enforces the real live budget at load time.
+    let configured_budget_bytes = state
+        .backend
+        .runtime_config()
+        .map(|config| config.resident_budget_bytes)
+        .unwrap_or(live_budget_bytes);
+    let budget_bytes = configured_budget_bytes.max(live_budget_bytes);
 
     let imported = tokio::task::spawn_blocking(move || {
-        ModelImporter::import_file_with_policy(
-            &path,
-            budget_bytes,
-            &ModelImportPolicy::test_stage_1b(),
-        )
+        ModelImporter::import_file_with_policy(&path, budget_bytes, &policy)
     })
     .await
     .map_err(|error| {
@@ -667,7 +687,7 @@ async fn import_model_handler(
                 success: true,
                 model_id,
                 parameter_count,
-                stage_policy: ModelImportPolicy::test_stage_1b().stage_label,
+                stage_policy,
                 execution_map_path: map_path,
             }))
         }

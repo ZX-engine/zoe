@@ -17,31 +17,85 @@ impl ExecutionMapCompiler {
         adapter: &dyn ArchitectureAdapter,
         working_set_limit_bytes: u64,
     ) -> Result<ModelExecutionMap> {
-        let mut tensor_records = Vec::with_capacity(summary.tensors.len());
-        let mut tensors_by_name = HashMap::new();
+        Self::compile_shards(
+            model_id,
+            &[file_path.to_string()],
+            std::slice::from_ref(summary),
+            adapter,
+            working_set_limit_bytes,
+        )
+    }
 
-        // 1. Convert GgufTensorInfo to TensorRecord
-        for t in &summary.tensors {
-            let role = adapter.identify_tensor_role(&t.name);
-            let layer_idx = adapter.extract_layer_index(&t.name);
-
-            let record = TensorRecord {
-                name: t.name.clone(),
-                role,
-                layer_index: layer_idx,
-                dimensions: t.dimensions.clone(),
-                dtype: t.dtype,
-                offset: t.offset,
-                size_bytes: t.size_bytes,
-                storage_shard_index: 0,
-                is_tied_weight: false,
-                tied_to_tensor: None,
-            };
-            tensors_by_name.insert(t.name.clone(), record.clone());
-            tensor_records.push(record);
+    /// Compile a map for one or more GGUF shards.
+    ///
+    /// Each tensor keeps its shard-relative offset from the GGUF header and is
+    /// tagged with the index of the shard that stores it. Readers combine the
+    /// per-shard data offset with that relative offset, so a transformer layer
+    /// whose tensors live in different shards is still one execution group.
+    pub fn compile_shards(
+        model_id: ModelId,
+        shard_paths: &[String],
+        summaries: &[GgufFileSummary],
+        adapter: &dyn ArchitectureAdapter,
+        working_set_limit_bytes: u64,
+    ) -> Result<ModelExecutionMap> {
+        if shard_paths.is_empty() || summaries.is_empty() {
+            return Err(ZoeError::Validation(
+                "execution map compilation requires at least one shard".into(),
+            ));
+        }
+        if shard_paths.len() != summaries.len() {
+            return Err(ZoeError::Validation(format!(
+                "{} shard paths do not match {} GGUF summaries",
+                shard_paths.len(),
+                summaries.len()
+            )));
         }
 
-        // 2. Detect tied weights (e.g. lm_head tied to token_embd)
+        let mut tensor_records = Vec::new();
+        let mut tensors_by_name = HashMap::new();
+
+        // 1. Convert GgufTensorInfo to TensorRecord, preserving the physical
+        //    shard that owns each tensor.
+        for (shard_index, summary) in summaries.iter().enumerate() {
+            tensor_records
+                .try_reserve(summary.tensors.len())
+                .map_err(|_| ZoeError::MemoryBudgetExceeded {
+                    required: summary.tensors.len() as u64,
+                    limit: 0,
+                })?;
+            for t in &summary.tensors {
+                let role = adapter.identify_tensor_role(&t.name);
+                let layer_idx = adapter.extract_layer_index(&t.name);
+
+                let record = TensorRecord {
+                    name: t.name.clone(),
+                    role,
+                    layer_index: layer_idx,
+                    dimensions: t.dimensions.clone(),
+                    dtype: t.dtype,
+                    offset: t.offset,
+                    size_bytes: t.size_bytes,
+                    storage_shard_index: shard_index,
+                    is_tied_weight: false,
+                    tied_to_tensor: None,
+                };
+                if tensors_by_name
+                    .insert(t.name.clone(), record.clone())
+                    .is_some()
+                {
+                    return Err(ZoeError::Gguf(format!(
+                        "duplicate tensor name '{}' across GGUF shards",
+                        t.name
+                    )));
+                }
+                tensor_records.push(record);
+            }
+        }
+
+        // 2. Detect tied weights (e.g. lm_head tied to token_embd). Storage is
+        //    only shared when both records point at the same bytes of the same
+        //    shard.
         let mut embedding_tensor: Option<String> = None;
         let mut output_head_tensor: Option<String> = None;
 
@@ -56,8 +110,10 @@ impl ExecutionMapCompiler {
         if let (Some(emb_name), Some(head_name)) = (embedding_tensor, output_head_tensor) {
             let emb = &tensors_by_name[&emb_name];
             let head = &tensors_by_name[&head_name];
-            // If identical offset or tied
-            if emb.offset == head.offset && emb.size_bytes == head.size_bytes {
+            if emb.offset == head.offset
+                && emb.size_bytes == head.size_bytes
+                && emb.storage_shard_index == head.storage_shard_index
+            {
                 for t in &mut tensor_records {
                     if t.name == head_name {
                         t.is_tied_weight = true;
@@ -117,7 +173,7 @@ impl ExecutionMapCompiler {
         }
 
         // Groups 1..N: Sequential Transformer Layers
-        let block_count = summary.architecture.block_count.unwrap_or_else(|| {
+        let block_count = summaries[0].architecture.block_count.unwrap_or_else(|| {
             layer_tensors_map
                 .keys()
                 .max()
@@ -229,11 +285,25 @@ impl ExecutionMapCompiler {
             });
         }
 
-        let shards = vec![StorageShardInfo {
-            shard_index: 0,
-            path: file_path.to_string(),
-            size_bytes: summary.total_tensor_bytes,
-        }];
+        let mut storage_shards = Vec::with_capacity(summaries.len());
+        let mut total_weight_bytes = 0u64;
+        let mut total_parameters = 0u64;
+        for (shard_index, (path, summary)) in shard_paths.iter().zip(summaries).enumerate() {
+            total_weight_bytes = total_weight_bytes
+                .checked_add(summary.total_tensor_bytes)
+                .ok_or_else(|| ZoeError::Validation("total weight bytes overflow u64".into()))?;
+            total_parameters = total_parameters
+                .checked_add(summary.unique_parameters)
+                .ok_or_else(|| {
+                    ZoeError::Validation("total parameter count overflows u64".into())
+                })?;
+            storage_shards.push(StorageShardInfo {
+                shard_index,
+                path: path.clone(),
+                size_bytes: summary.total_tensor_bytes,
+                data_offset: summary.data_offset,
+            });
+        }
 
         let created_at_epoch_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -242,12 +312,12 @@ impl ExecutionMapCompiler {
 
         Ok(ModelExecutionMap {
             model_id,
-            architecture: summary.architecture.architecture.clone(),
-            context_length: summary.architecture.context_length.unwrap_or(2048),
-            total_parameters: summary.unique_parameters,
-            total_weight_bytes: summary.total_tensor_bytes,
-            data_offset: summary.data_offset,
-            storage_shards: shards,
+            architecture: summaries[0].architecture.architecture.clone(),
+            context_length: summaries[0].architecture.context_length.unwrap_or(2048),
+            total_parameters,
+            total_weight_bytes,
+            data_offset: summaries[0].data_offset,
+            storage_shards,
             tensors: tensor_records,
             execution_groups,
             residency_groups,
@@ -255,5 +325,134 @@ impl ExecutionMapCompiler {
             working_set_limit_bytes,
             created_at_epoch_ms,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::formats::gguf::GgufDType;
+    use crate::formats::gguf::{GgufHeader, GgufTensorInfo, ModelArchitectureMetadata};
+    use crate::mapping::ExecutionMapValidator;
+    use std::collections::HashMap;
+
+    fn f32_tensor(name: &str, dimensions: Vec<u64>, offset: u64) -> GgufTensorInfo {
+        GgufTensorInfo::new(name.to_string(), dimensions, GgufDType::F32, offset)
+    }
+
+    fn shard_summary(tensors: Vec<GgufTensorInfo>, data_offset: u64) -> GgufFileSummary {
+        let total_tensor_bytes = tensors.iter().map(|tensor| tensor.size_bytes).sum();
+        let total_parameters = tensors.iter().map(|tensor| tensor.num_elements).sum();
+        GgufFileSummary {
+            header: GgufHeader {
+                version: 3,
+                tensor_count: tensors.len() as u64,
+                metadata_kv_count: 0,
+            },
+            metadata: HashMap::new(),
+            architecture: ModelArchitectureMetadata {
+                architecture: "qwen2".into(),
+                name: Some("split-test".into()),
+                context_length: Some(128),
+                embedding_length: Some(4),
+                block_count: Some(1),
+                feed_forward_length: Some(4),
+                head_count: Some(1),
+                head_count_kv: Some(1),
+                rope_freq_base: Some(10_000.0),
+                quantization_version: None,
+            },
+            tensors,
+            total_tensor_bytes,
+            total_parameters,
+            unique_parameters: total_parameters,
+            data_offset,
+        }
+    }
+
+    fn split_summaries() -> Vec<GgufFileSummary> {
+        vec![
+            shard_summary(
+                vec![
+                    f32_tensor("token_embd.weight", vec![4, 4], 0),
+                    f32_tensor("blk.0.attn_norm.weight", vec![4], 64),
+                    f32_tensor("blk.0.attn_q.weight", vec![4, 4], 80),
+                    f32_tensor("blk.0.attn_k.weight", vec![4, 4], 144),
+                    f32_tensor("blk.0.attn_v.weight", vec![4, 4], 208),
+                ],
+                4096,
+            ),
+            shard_summary(
+                vec![
+                    f32_tensor("blk.0.attn_output.weight", vec![4, 4], 0),
+                    f32_tensor("blk.0.ffn_norm.weight", vec![4], 64),
+                    f32_tensor("blk.0.ffn_gate.weight", vec![4, 4], 80),
+                    f32_tensor("blk.0.ffn_up.weight", vec![4, 4], 144),
+                    f32_tensor("blk.0.ffn_down.weight", vec![4, 4], 208),
+                    f32_tensor("output_norm.weight", vec![4], 272),
+                    f32_tensor("output.weight", vec![4, 4], 288),
+                ],
+                8192,
+            ),
+        ]
+    }
+
+    #[test]
+    fn compile_shards_tags_each_tensor_with_its_physical_shard() {
+        let summaries = split_summaries();
+        let paths = vec!["shard-1.gguf".to_string(), "shard-2.gguf".to_string()];
+        let map = ExecutionMapCompiler::compile_shards(
+            ModelId::from("split-test"),
+            &paths,
+            &summaries,
+            &crate::architecture::Qwen2Adapter,
+            1 << 20,
+        )
+        .expect("split map compiles");
+
+        assert_eq!(map.storage_shards.len(), 2);
+        assert_eq!(map.storage_shards[0].data_offset, 4096);
+        assert_eq!(map.storage_shards[1].data_offset, 8192);
+        assert_eq!(map.data_offset, 4096);
+        assert_eq!(
+            map.storage_shards[0].size_bytes,
+            summaries[0].total_tensor_bytes
+        );
+        assert_eq!(
+            map.storage_shards[1].size_bytes,
+            summaries[1].total_tensor_bytes
+        );
+        assert_eq!(
+            map.total_weight_bytes,
+            summaries[0].total_tensor_bytes + summaries[1].total_tensor_bytes
+        );
+        assert_eq!(
+            map.total_parameters,
+            summaries[0].unique_parameters + summaries[1].unique_parameters
+        );
+
+        let q = map
+            .tensors
+            .iter()
+            .find(|tensor| tensor.name == "blk.0.attn_q.weight")
+            .expect("q tensor");
+        let output = map
+            .tensors
+            .iter()
+            .find(|tensor| tensor.name == "blk.0.attn_output.weight")
+            .expect("output tensor");
+        assert_eq!(q.storage_shard_index, 0);
+        assert_eq!(output.storage_shard_index, 1);
+
+        ExecutionMapValidator::validate(&map).expect("split map validates");
+        ExecutionMapValidator::validate_required_tensors(&map).expect("roles complete");
+    }
+
+    #[test]
+    fn old_storage_shard_json_defaults_data_offset_to_zero() {
+        let shard: StorageShardInfo =
+            serde_json::from_str(r#"{"shard_index":0,"path":"old.gguf","size_bytes":123}"#)
+                .expect("legacy shard deserializes");
+        assert_eq!(shard.data_offset, 0);
     }
 }

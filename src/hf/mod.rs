@@ -1,7 +1,7 @@
-pub mod http;
 pub mod downloader;
-pub use http::{download_file, http_get};
+pub mod http;
 pub use downloader::HfDownloader;
+pub use http::{download_file, http_get};
 
 #[derive(Debug, Clone)]
 pub struct HfModelFile {

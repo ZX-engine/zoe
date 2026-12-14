@@ -1,0 +1,43 @@
+// ZOE — Hugging Face data shown on the Models screen.
+//
+// These structs are formatted snapshots of what the existing Hugging Face
+// backend reports. The download implementation itself is not touched by the
+// interface; the UI only reads the state the downloader already publishes.
+
+export struct HfRepo {
+    /// The repository identifier, for example "Qwen/Qwen2.5-0.5B-Instruct-GGUF".
+    id: string = "",
+}
+
+export struct HfFile {
+    /// The file path inside the repository.
+    path: string = "",
+    /// Human readable file size, for example "468.6 MiB".
+    size: string = "",
+}
+
+export struct HfTransfer {
+    /// The identifier of the transfer, used to pause, resume or cancel it.
+    id: string = "",
+    repo: string = "",
+    filename: string = "",
+    dest: string = "",
+    /// Completion between 0 and 1.
+    progress: float = 0,
+    /// The completion as a percentage, for example "42%".
+    progress_text: string = "",
+    /// Human readable transfer status.
+    status: string = "",
+    /// Human readable transfer speed.
+    speed: string = "",
+    /// The error text, empty when the transfer is healthy.
+    error: string = "",
+    /// Status tone: neutral | success | warning | danger | info
+    tone: string = "neutral",
+    /// True when the transfer can be paused.
+    pausable: bool = false,
+    /// True when the transfer can be resumed.
+    resumable: bool = false,
+    /// True when the transfer can be cancelled.
+    cancellable: bool = false,
+}
