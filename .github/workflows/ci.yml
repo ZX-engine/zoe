@@ -56,10 +56,17 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Run gitleaks
-        uses: trufflesecurity/gitleaks@v2
-        with:
-          config-path: .gitleaks.toml
+      # Direct binary install (pinned version, same as verified locally)
+      # instead of the marketplace action, whose setup requires a license
+      # key flow that does not apply to this repository.
+      - name: Install gitleaks 8.30.1
+        run: |
+          curl -sSL -o /tmp/gitleaks.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          /tmp/gitleaks version
+
+      - name: Run gitleaks (full history)
+        run: /tmp/gitleaks detect --source . --config .gitleaks.toml --redact --no-banner
 
   dependency-audit:
     name: Dependency audit (cargo audit)
