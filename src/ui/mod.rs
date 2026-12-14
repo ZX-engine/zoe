@@ -282,7 +282,9 @@ impl AdminUiController {
         self.window.set_dark_theme(dark);
         self.window.set_rtl_text(preferences.language.is_rtl());
         self.window.global::<Tokens>().set_dark(dark);
-        self.window.global::<Tokens>().set_rtl(preferences.language.is_rtl());
+        self.window
+            .global::<Tokens>()
+            .set_rtl(preferences.language.is_rtl());
     }
 
     /// Connect every control of the interface to the runtime.
