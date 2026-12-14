@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: fmt / clippy / test / build (windows)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust (stable, MSVC)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: x86_64-pc-windows-msvc
+
+      - name: Show toolchain
+        run: rustc -vV
+
+      - name: Formatting check
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (warnings denied)
+        run: cargo clippy --all-targets -- -D warnings
+
+      # Fast suite only: live-inference tests are #[ignore]d and need a real
+      # GGUF model, which CI does not (and must not) download.
+      # The native llama.cpp libraries are not built in CI; the fast suite
+      # passes without them (inference backend reports unavailable).
+      - name: Fast test suite
+        run: cargo test -- --test-threads=1
+
+      - name: Release build
+        run: cargo build --release
+
+  secret-scan:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository (full history)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run gitleaks
+        uses: trufflesecurity/gitleaks@v2
+        with:
+          config-path: .gitleaks.toml
+
+  dependency-audit:
+    name: Dependency audit (cargo audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@cargo-audit
+
+      - name: Audit Cargo.lock against the RustSec database
+        run: cargo audit

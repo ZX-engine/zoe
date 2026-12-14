@@ -10,3 +10,9 @@
 /third_party/
 .DS_Store
 Thumbs.db
+# Publication hygiene: local scratch and machine-specific files must never be committed
+scripts/_fix_*.py
+/docs/implementation/screenshots/
+*.pdb
+.env
+.env.local

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 ZX
+//
 // ZOE native llama.cpp bridge.
 //
 // This shim is intentionally small and C-only. It hides the large C++/C

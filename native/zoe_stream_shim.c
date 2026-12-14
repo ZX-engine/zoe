@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 ZX
+//
 // ZOE streamed-execution bridge.
 //
 // This shim executes Qwen2 transformer layers with the pinned llama.cpp ggml

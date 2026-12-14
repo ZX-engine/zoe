@@ -1,0 +1,32 @@
+name: Bug report
+description: Report incorrect behavior, a crash, or a wrong result in ZOE.
+title: "[Bug]: "
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What happened?
+      description: Describe the behavior, what you expected, and the exact error/response if any.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Reproduction steps
+      description: Minimal steps (commands/API calls), model file details, and configuration.
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Environment
+      description: "OS + version, CPU (include AVX2/FMA support if known), RAM, Rust version, ZOE commit."
+      placeholder: "Windows 11 x64, i7-xxxx, 16 GB, rustc 1.x, commit abc1234"
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Model (if relevant)
+      description: "Model name, quantization, SHA-256 checksum, context length, thread count. Never attach the model file or any token."
+  - type: textarea
+    attributes:
+      label: Logs
+      description: Relevant log excerpts with secrets, tokens, and local absolute paths removed.

@@ -2,9 +2,9 @@
 name = "zoe"
 version = "0.1.0"
 edition = "2021"
-authors = ["ZOE Systems Engineering"]
-description = "Local AI Model Runtime and API Server"
-license = "MIT OR Apache-2.0"
+authors = ["ZX"]
+description = "Memory-bounded local AI inference runtime written in Rust, focused on GGUF models, tensor streaming, and resource-constrained hardware"
+license = "Apache-2.0"
 
 [dependencies]
 # Async Runtime & HTTP Server
