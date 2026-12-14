@@ -13,6 +13,13 @@
 //! cargo test --test streaming_inference_tests -j 1 -- --ignored --test-threads=1 --nocapture
 //! ```
 
+// The modules under test (`inference::native`, `inference::streaming`) only
+// exist when the pinned llama.cpp libraries were built (see build.rs), and
+// the fixture map/model only exist in a developer checkout. Gate the whole
+// file so no-native builds (e.g. CI) compile cleanly instead of failing on
+// unresolved imports; with native libraries present the tests run unchanged.
+#![cfg(zoe_native_available)]
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicI32;
