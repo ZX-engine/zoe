@@ -125,7 +125,7 @@ impl StreamingTelemetry {
         // refactor double-evicts a group.
         let _ = self
             .resident_bytes
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
                 Some(current.saturating_sub(bytes))
             });
     }
