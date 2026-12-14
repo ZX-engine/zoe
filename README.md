@@ -152,8 +152,10 @@ comments. Checked arithmetic is required for offsets, sizes, and shapes.
 
 ## Interface
 
-The Slint desktop dashboard (software-rendered for legacy GPUs), web UI with
-the same information:
+The Slint desktop dashboard (software-rendered for legacy GPUs), plus a web
+UI serving the same information. Captures from the current build on the
+development host (model unloaded; temperature shown unavailable because the
+platform exposes no sensor — by design):
 
 ![ZOE overview (dark)](docs/images/overview-dark.png)
 
@@ -163,8 +165,20 @@ the same information:
 
 ![ZOE overview (Arabic, RTL)](docs/images/overview-arabic.png)
 
-Screenshots are from the development host (model unloaded; temperature
-shown unavailable because the platform exposes no sensor — by design).
+<details>
+<summary>More screens (light theme, AI test, memory, API, settings)</summary>
+
+![ZOE overview (light)](docs/images/overview-light.png)
+
+![ZOE AI test](docs/images/ai-test.png)
+
+![ZOE memory and storage](docs/images/memory.png)
+
+![ZOE API and connections](docs/images/api.png)
+
+![ZOE settings](docs/images/settings.png)
+
+</details>
 
 ## 6. Supported hardware
 
